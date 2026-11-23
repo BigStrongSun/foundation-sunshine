@@ -4,6 +4,7 @@
  */
 #define BOOST_BIND_GLOBAL_PLACEHOLDERS
 
+#include "src/assets.h"
 #include "process.h"
 
 #include <algorithm>
@@ -49,7 +50,13 @@
   #include "stb_image_write.h"
 #endif
 
-#define DEFAULT_APP_IMAGE_PATH SUNSHINE_ASSETS_DIR "/box.png"
+// Resolved at runtime so every host uses its own installation's assets.
+  // Returning a reference keeps the pointer stable for the process lifetime,
+  // unlike a macro expanding to a temporary's c_str().
+  const std::string &default_app_image_path() {
+    static const std::string path = sunshine::assets("/box.png");
+    return path;
+  }
 
 namespace proc {
   using namespace std::literals;
@@ -663,7 +670,7 @@ namespace proc {
   std::string
   validate_app_image_path(std::string app_image_path) {
     if (app_image_path.empty()) {
-      return DEFAULT_APP_IMAGE_PATH;
+      return sunshine::assets("/box.png");
     }
 
     // 处理网络图片下载
@@ -687,7 +694,7 @@ namespace proc {
         if (ext_lower != ".png" && ext_lower != ".jpg" && ext_lower != ".jpeg" && 
             ext_lower != ".bmp" && ext_lower != ".webp" && ext_lower != ".ico") {
           BOOST_LOG(warning) << "Blocked download of non-image extension: " << ext;
-          return DEFAULT_APP_IMAGE_PATH; 
+          return default_app_image_path(); 
         }
 
         std::string filename = "url_" + std::to_string(hash) + (ext.empty() ? ".png" : ext);
@@ -700,14 +707,14 @@ namespace proc {
           BOOST_LOG(info) << "Downloading image from URL: " << original_url;
           if (!http::download_public_cover_image(original_url, file_handler::path_to_utf8(local_path))) {
             BOOST_LOG(warning) << "Failed to download image (or rejected by magic check) from URL: " << original_url;
-            return DEFAULT_APP_IMAGE_PATH;
+            return default_app_image_path();
           }
         }
         
         app_image_path = file_handler::path_to_utf8(local_path);
       } catch (const std::exception& e) {
         BOOST_LOG(warning) << "Error processing image URL: " << e.what();
-        return DEFAULT_APP_IMAGE_PATH;
+        return default_app_image_path();
       }
     }
 
@@ -721,7 +728,7 @@ namespace proc {
       return wallpaperPath;
 #else
       BOOST_LOG(warning) << "Desktop wallpaper path not supported on this platform";
-      return DEFAULT_APP_IMAGE_PATH;
+      return default_app_image_path();
 #endif
     }
 
@@ -730,17 +737,17 @@ namespace proc {
     boost::to_lower(image_extension);
     if (image_extension != ".png" && image_extension != ".jpg" && image_extension != ".jpeg") {
       BOOST_LOG(warning) << "Unsupported image extension: " << image_extension;
-      return DEFAULT_APP_IMAGE_PATH;
+      return default_app_image_path();
     }
 
     // 检查各种可能的图像路径
     std::vector<std::string> paths_to_check = {
       // 1. 检查assets目录中的相对路径
-      file_handler::path_to_utf8(file_handler::path_from_utf8(SUNSHINE_ASSETS_DIR) / file_handler::path_from_utf8(app_image_path)),
+      file_handler::path_to_utf8(file_handler::path_from_utf8(sunshine::assets_dir()) / file_handler::path_from_utf8(app_image_path)),
       // 2. 检查covers目录中的相对路径
       file_handler::path_to_utf8(platf::appdata() / "covers" / file_handler::path_from_utf8(app_image_path)),
       // 2. 处理旧的steam默认图像定义
-      app_image_path == "./assets/steam.png" ? SUNSHINE_ASSETS_DIR "/steam.png" : "",
+      app_image_path == "./assets/steam.png" ? sunshine::assets("/steam.png") : "",
       // 3. 检查绝对路径
       app_image_path
     };
@@ -753,7 +760,7 @@ namespace proc {
     
     // 如果所有路径都不存在，返回默认图像
     BOOST_LOG(warning) << "Couldn't find app image at path ["sv << app_image_path << ']';
-    return DEFAULT_APP_IMAGE_PATH;
+    return default_app_image_path();
   }
 
   std::optional<std::string>
@@ -814,7 +821,7 @@ namespace proc {
     }
     else {
       auto file_path = validate_app_image_path(app_image_path);
-      if (file_path != DEFAULT_APP_IMAGE_PATH) {
+      if (file_path != default_app_image_path()) {
         auto file_hash = calculate_sha256(file_path);
         if (file_hash) {
           to_hash.push_back(file_hash.value());

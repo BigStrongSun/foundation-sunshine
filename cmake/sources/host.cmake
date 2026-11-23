@@ -42,6 +42,7 @@ set(SUNSHINE_HOST_SOURCES
     src/cbs.cpp
     src/client_fingerprint.cpp src/client_fingerprint.h
     src/vdd_client_identity.cpp src/vdd_client_identity.h
+    src/assets.cpp src/assets.h
     src/config.cpp src/config.h
     src/entry_handler.cpp src/entry_handler.h
     src/file_handler.cpp src/file_handler.h

@@ -1,3 +1,4 @@
+#include "src/assets.h"
 #include "clipboard_x11.h"
 
 #include <atomic>
@@ -80,6 +81,10 @@ namespace platf::clipboard_x11 {
             if (kind == 'R' && size == 0) { ready = true; cv.notify_all(); }
             else if (kind == 'T' && text) text(std::string(bytes.begin(), bytes.end()));
             else if (kind == 'P' && image) image(std::move(bytes));
+            // 'U' = text/uri-list（文件型剪贴板）。helper 已经会发它，而这里在
+            // 真正的文件落地逻辑接上之前必须先容忍：否则未知 kind 会走 else 分支
+            // 把整个 watcher 循环打断，等于"部署了 helper 就弄坏了剪贴板"。
+            else if (kind == 'U') { /* 尚未接线：忽略本帧，保持循环存活 */ }
             else { invalid = true; break; }
           }
           if (invalid) break;
@@ -107,7 +112,8 @@ namespace platf::clipboard_x11 {
     posix_spawn_file_actions_adddup2(&actions, pair[1], STDOUT_FILENO);
     posix_spawn_file_actions_addclosefrom_np(&actions, 3);
     char python[] = "/usr/bin/python3";
-    char script[] = SUNSHINE_ASSETS_DIR "/clipboard-x11-helper.py";
+    static std::string script_path = sunshine::assets("/clipboard-x11-helper.py");
+    char *script = script_path.data();
     char *args[] = {python, script, nullptr};
     const int rc = posix_spawn(&impl->pid, python, &actions, nullptr, args, environ);
     posix_spawn_file_actions_destroy(&actions);

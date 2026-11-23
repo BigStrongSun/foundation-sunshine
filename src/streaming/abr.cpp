@@ -12,6 +12,7 @@
  * provides intelligent per-game bitrate targets that guide probe-up behavior.
  */
 
+#include "src/assets.h"
 #include "abr.h"
 #include "src/config.h"
 #include "src/ai/proxy.h"
@@ -168,7 +169,7 @@ namespace abr {
       search_paths.push_back(std::filesystem::path(config::sunshine.config_file).parent_path() / "abr_prompt.md");
     }
     catch (...) {}
-    search_paths.push_back(std::filesystem::path(SUNSHINE_ASSETS_DIR) / "abr_prompt.md");
+    search_paths.push_back(std::filesystem::path(sunshine::assets_dir()) / "abr_prompt.md");
 
     for (const auto &path : search_paths) {
       try {

@@ -2295,15 +2295,16 @@ namespace stream {
     });
 
     server->map(packetTypes[IDX_CLIPBOARD], [](session_t *session, const std::string_view &payload) {
-      // Forward opaque payload to the user-session GUI agent. Drop silently if
-      // disabled by config or if the GUI is not currently subscribed.
+      // Forward opaque payload to every registered inbound consumer. The native
+      // desktop provider registers its listener unconditionally in
+      // clipboard_host.cpp, so a live GUI agent is only one possible consumer and
+      // must not be a precondition. Requiring it here silently dropped every
+      // client->host clipboard item unless something happened to POST to the
+      // clipboard HTTP API within the last kGuiAliveWindow (30s).
       if (!config::input.clipboard_sync) {
         return;
       }
       auto &bridge = clipboard_bridge::bridge_t::instance();
-      if (!bridge.gui_alive()) {
-        return;
-      }
       clipboard_bridge::payload_t bytes(payload.begin(), payload.end());
       bridge.on_inbound(session->launch_session_id, std::move(bytes));
     });
@@ -2626,16 +2627,25 @@ namespace stream {
         {
           std::deque<clipboard_bridge::outbound_msg_t> msgs;
           clipboard_bridge::bridge_t::instance().drain_outbound(msgs);
+          if (!msgs.empty()) {
+            BOOST_LOG(debug) << "Clipboard outbound drain: msgs="sv << msgs.size()
+                             << " sessions="sv << server->_sessions->size();
+          }
           for (auto &msg : msgs) {
             for (auto *s : *server->_sessions) {
               if (!s->control.peer) {
+                BOOST_LOG(debug) << "Clipboard outbound: session "sv << s->launch_session_id
+                                 << " has no control peer; skipping"sv;
                 continue;
               }
               if (msg.target != clipboard_bridge::kBroadcast
                   && s->launch_session_id != msg.target) {
                 continue;
               }
-              send_clipboard(s, msg.bytes);
+              int rc = send_clipboard(s, msg.bytes);
+              BOOST_LOG(debug) << "Clipboard outbound: sent "sv << msg.bytes.size()
+                               << " bytes to session "sv << s->launch_session_id
+                               << " rc="sv << rc;
             }
           }
         }

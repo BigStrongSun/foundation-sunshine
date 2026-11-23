@@ -20,6 +20,7 @@
 #include <boost/property_tree/json_parser.hpp>
 #include <boost/property_tree/ptree.hpp>
 
+#include "src/assets.h"
 #include "config.h"
 #include "entry_handler.h"
 #include "file_handler.h"
@@ -1525,7 +1526,7 @@ namespace config {
     // TODO: Android can possibly support this
     const auto file_apps_path = file_handler::path_from_utf8(stream.file_apps);
     if (!fs::exists(file_apps_path)) {
-      const auto bundled_apps_path = file_handler::path_from_utf8(SUNSHINE_ASSETS_DIR "/apps.json");
+      const auto bundled_apps_path = file_handler::path_from_utf8(sunshine::assets("/apps.json"));
       fs::copy_file(bundled_apps_path, file_apps_path);
       fs::permissions(
         file_apps_path,
