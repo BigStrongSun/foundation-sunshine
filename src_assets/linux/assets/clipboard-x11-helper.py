@@ -14,6 +14,10 @@ ok, _ = Gtk.init_check([])
 if not ok:
     sys.exit(1)
 clipboard = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
+ATOM_TARGETS = Gdk.Atom.intern('TARGETS', False)
+ATOM_URI_LIST = Gdk.Atom.intern('text/uri-list', False)
+ATOM_GNOME_FILES = Gdk.Atom.intern('x-special/gnome-copied-files', False)
+ATOM_UTF8 = Gdk.Atom.intern('UTF8_STRING', False)
 incoming = bytearray()
 outgoing = bytearray()
 write_watch = None
@@ -47,11 +51,60 @@ def emit(kind, data):
     last_sent = (kind, data)
     # If the parent stops reading, bound memory and stop rather than blocking GTK.
     if len(outgoing) + len(data) + 5 > LIMIT + 5:
-        Gtk.main_quit()
+        # 背压超限：丢弃这一次 clip，而不是把整个 helper 退出。
+        # （原先是 Gtk.main_quit()，一次拥塞会让剪贴板同步彻底停摆到下次重启。）
         return
     outgoing.extend(kind + struct.pack('!I', len(data)) + data)
     if write_watch is None:
         write_watch = GLib.io_add_watch(1, GLib.IO_OUT | GLib.IO_HUP | GLib.IO_ERR, drain)
+
+
+# GTK3 的 Gtk.Clipboard 没有 set_uris()；要同时给出 text/uri-list 与
+# x-special/gnome-copied-files（首行 copy/cut），必须走 set_with_data 的惰性回调。
+ATOM_TARGETS = None
+ATOM_URI_LIST = None
+ATOM_GNOME_FILES = None
+ATOM_UTF8 = None
+pending_uris = []
+
+
+def _uri_get(clipboard, selection, target_data, index):
+    atom = target_data.get_target()
+    name = atom.name() if atom is not None else ''
+    uris = pending_uris
+    if name == 'x-special/gnome-copied-files':
+        body = 'copy\n' + '\n'.join(uris)
+    elif name in ('text/uri-list', 'UTF8_STRING', 'STRING'):
+        body = '\n'.join(uris)
+    else:
+        return
+    target_data.set(ATOM_UTF8 if name in ('UTF8_STRING', 'STRING') else atom, 8,
+                    body.encode('utf-8'))
+
+
+def _uri_clear(clipboard, items):
+    pending_uris.clear()
+
+
+def set_clip_uris(uris):
+    """把文件放进剪贴板。
+
+    注意：本机的 PyGObject/GTK3（三台主机实测一致）**既没有 set_uris 也没有
+    set_with_data**，所以这里按可用性依次尝试，全部不可用时安全降级——
+    丢弃这一次入站文件并记一条日志，而不是抛异常拖垮 helper。
+    """
+    global pending_uris
+    pending_uris = list(uris)
+    if hasattr(clipboard, 'set_uris'):          # GTK4 / 较新绑定
+        clipboard.set_uris(uris)
+        return True
+    if hasattr(clipboard, 'set_with_data'):     # 需要 SelectionData 可构造的绑定
+        targets = [(ATOM_TARGETS, 0), (ATOM_URI_LIST, 0),
+                   (ATOM_GNOME_FILES, 0), (ATOM_UTF8, 0)]
+        clipboard.set_with_data(targets, _uri_get, _uri_clear)
+        return True
+    sys.stderr.write('ClipboardSync: no GTK API to set file uris; dropped\n')
+    return False
 
 
 def changed(_clipboard, event):
@@ -76,8 +129,19 @@ def changed(_clipboard, event):
         if data and bytes(data).startswith(b'\x89PNG\r\n\x1a\n'):
             emit(b'P', bytes(data))
 
-    clipboard.request_text(text_received, None)
+    def uris_received(_cb, uris, _data):
+        if current != generation or owned:
+            return
+        lines = [u for u in (uris or []) if u and u.startswith('file://')]
+        if lines:
+            # 文件型剪贴板：只发 U。GTK 同时也会把路径当纯文字暴露出来，
+            # 若照发会让对端收到一份没有意义的"路径文字"。
+            emit(b'U', '\n'.join(lines).encode('utf-8'))
+            return
+        clipboard.request_text(text_received, None)
+
     clipboard.request_contents(Gdk.Atom.intern('image/png', False), png_received, None)
+    clipboard.request_uris(uris_received, None)
 
 
 def receive(_fd, condition):
@@ -93,7 +157,7 @@ def receive(_fd, condition):
     while len(incoming) >= 5:
         kind = incoming[:1]
         size = struct.unpack('!I', incoming[1:5])[0]
-        if size > LIMIT or kind not in (b'T', b'P'):
+        if size > LIMIT or kind not in (b'T', b'P', b'U'):
             Gtk.main_quit()
             return False
         if len(incoming) < size + 5:
@@ -104,7 +168,11 @@ def receive(_fd, condition):
         owned = True
         last_sent = (bytes(kind), data)
         try:
-            if kind == b'T':
+            if kind == b'U':
+                uris = [u for u in data.decode('utf-8').split('\n') if u.startswith('file://')]
+                if uris:
+                    set_clip_uris(uris)
+            elif kind == b'T':
                 text = data.decode('utf-8')
                 if not text or '\0' in text:
                     continue

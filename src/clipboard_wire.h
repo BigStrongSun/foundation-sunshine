@@ -119,6 +119,13 @@ namespace clipboard_wire {
     std::string id;
     std::string mime;
     std::uint64_t size = 0;
+    /**
+     * @brief Original file name; non-empty means this blob is a FILE, not text/PNG.
+     * @details A cross-machine URI is meaningless on its own (file:///home/... cannot
+     *          be opened on Windows), so the bytes travel in the blob and the name
+     *          travels here. Absent on older peers, which keeps this backward compatible.
+     */
+    std::string name;
   };
 
   /**
@@ -160,17 +167,28 @@ namespace clipboard_wire {
       descriptor.size = size_it->get<std::uint64_t>();
     }
 
+    if (const auto name_it = doc.find("name"); name_it != doc.end() && name_it->is_string()) {
+      descriptor.name = name_it->get<std::string>();
+    }
+
     return descriptor;
   }
 
   /// Build the descriptor frame for a stored blob.
   inline payload_t
-  encode_ref(std::string_view id, std::string_view mime, std::uint64_t size) {
-    const auto descriptor = nlohmann::json {
+  encode_ref(std::string_view id, std::string_view mime, std::uint64_t size,
+             std::string_view name = {}) {
+    nlohmann::json json_descriptor {
       { "id", id },
       { "mime", mime },
       { "size", size },
-    }.dump();
+    };
+    // Only emit `name` when set, so peers that predate file support keep seeing
+    // the exact descriptor shape they already parse.
+    if (!name.empty()) {
+      json_descriptor["name"] = name;
+    }
+    const auto descriptor = json_descriptor.dump();
     return encode(
       clipboard_bridge::kKindRef, 0,
       std::span<const std::uint8_t> {
