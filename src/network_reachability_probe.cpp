@@ -837,7 +837,14 @@ namespace reachability {
       upnp_urls_t urls;
       std::array<char, 46> lan_address {};
       const auto status = query_valid_igd(device.value, &urls.value, &data, lan_address.data(), lan_address.size());
+#if MINIUPNPC_API_VERSION >= 18
       if (status != UPNP_CONNECTED_IGD && status != UPNP_PRIVATEIP_IGD) return router;
+#else
+      // API 17 (Ubuntu 24.04) names no IGD results and has no separate
+      // private-WAN answer: 1 is the only usable status. Mirrors the compat
+      // switch in upnp.cpp::status_string().
+      if (status != 1) return router;
+#endif
       if (data.first.servicetype[0] == 0) return router;
 
       router.protocol = "upnp-igd";

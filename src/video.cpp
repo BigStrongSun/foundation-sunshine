@@ -2955,9 +2955,15 @@ namespace video {
         if (session.dolby_vision_.enabled()) {
           session.dolby_vision_.inject(av_packet->pts, bitstream);
         }
-        if (!vivid_units.empty() &&
-            !hdr_bitstream::insert(session.vivid_codec, vivid_units, bitstream)) {
-          BOOST_LOG(debug) << "HDR Vivid: no SEI insertion point in this access unit; skipping"sv;
+        if (!vivid_units.empty()) {
+          // Upstream replaced the in-place insert() with copy_with_metadata(),
+          // which always fills `spliced` -- the untouched frame when there is
+          // no insertion point -- so the move below is unconditional on purpose.
+          std::vector<uint8_t> spliced;
+          if (!hdr_bitstream::copy_with_metadata(session.vivid_codec, bitstream, vivid_units, spliced)) {
+            BOOST_LOG(debug) << "HDR Vivid: no SEI insertion point in this access unit; skipping"sv;
+          }
+          bitstream = std::move(spliced);
         }
         const auto injected_size = (int) bitstream.size();
         if (injected_size != av_packet->size) {
