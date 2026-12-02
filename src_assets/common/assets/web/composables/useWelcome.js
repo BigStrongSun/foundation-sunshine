@@ -1,69 +1,21 @@
-import { ref, reactive, computed } from 'vue'
 import { apiPostJson } from '../utils/apiFetch.js'
 
 /**
- * 欢迎页面组合式函数
+ * 向主机提交新的 Web UI 账号，走会话认证体系的首次建号接口（POST /api/auth/setup）。
+ * 成功时主机同时为当前浏览器建立会话。返回 `{ ok }`；`alreadyDone` 表示账号已存在
+ * （当前浏览器应去登录页）；失败时 `error` 是翻译键。
  */
-export function useWelcome() {
-  const error = ref(null)
-  const success = ref(false)
-  const loading = ref(false)
-
-  const passwordData = reactive({
-    newUsername: 'sunshine',
-    newPassword: '',
-    confirmNewPassword: '',
-  })
-
-  const passwordsMatch = computed(
-    () =>
-      !passwordData.newPassword ||
-      !passwordData.confirmNewPassword ||
-      passwordData.newPassword === passwordData.confirmNewPassword
-  )
-
-  const isFormValid = computed(
-    () =>
-      passwordData.newUsername && passwordData.newPassword && passwordData.confirmNewPassword && passwordsMatch.value
-  )
-
-  const save = async () => {
-    error.value = null
-
-    if (!passwordsMatch.value) {
-      error.value = 'welcome.password_mismatch'
-      return
-    }
-
-    loading.value = true
-
-    try {
-      const result = await apiPostJson('/api/password', passwordData)
-
-      if (result.status?.toString() === 'true') {
-        success.value = true
-        setTimeout(() => {
-          window.location.href = '/'
-        }, 2000)
-      } else {
-        // 如果服务器返回了错误消息，使用它；否则使用翻译键
-        error.value = result.error || 'welcome.server_error'
-      }
-    } catch (err) {
-      console.error('Failed to save password:', err)
-      error.value = 'welcome.network_error'
-    } finally {
-      loading.value = false
-    }
-  }
-
-  return {
-    error,
-    success,
-    loading,
-    passwordData,
-    passwordsMatch,
-    isFormValid,
-    save,
+export async function postCredentials({ username, password }) {
+  const body = { username: String(username || '').trim(), password: password || '' }
+  // 与主机的 setup 接口同一规则：密码按 UTF-8 字节数计 12–128，过短或过长都在提交前被拦下
+  const passwordBytes = new TextEncoder().encode(body.password).length
+  if (passwordBytes < 12 || passwordBytes > 128) return { ok: false, error: 'welcome.password_length' }
+  try {
+    await apiPostJson('/api/auth/setup', body)
+    return { ok: true }
+  } catch (err) {
+    if (err?.status === 409) return { ok: false, alreadyDone: true }
+    console.error('Failed to create the Web UI account:', err)
+    return { ok: false, error: err?.status ? 'welcome.server_error' : 'welcome.network_error' }
   }
 }

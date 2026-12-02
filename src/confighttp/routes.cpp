@@ -7,16 +7,27 @@
 #include "src/clipboard_http.h"
 #include "src/config.h"
 #include "src/confighttp/apps.h"
+#include "src/confighttp/apps_scan.h"
 #include "src/confighttp/assets.h"
 #include "src/confighttp/auth.h"
 #include "src/confighttp/clients.h"
 #include "src/confighttp/common.h"
 #include "src/confighttp/configuration.h"
 #include "src/confighttp/diagnostics.h"
+#include "src/confighttp/doctor.h"
+#include "src/confighttp/gpu_driver_guard.h"
+#include "src/confighttp/dualsense.h"
 #include "src/confighttp/integrations.h"
+#include "src/confighttp/network.h"
+#include "src/confighttp/pairing.h"
 #include "src/confighttp/proxies.h"
 #include "src/confighttp/runtime.h"
+#include "src/confighttp/sparxie.h"
+#include "src/confighttp/systeminfo.h"
+#include "src/confighttp/telemetry.h"
+#include "src/confighttp/ui_layout.h"
 #include "src/file_mapping/config_http.h"
+#include "src/file_transfer/file_transfer_http.h"
 #include "src/network.h"
 #include "src/text_context/http.h"
 #include "src/tray/tray_http.h"
@@ -29,11 +40,21 @@ namespace confighttp {
     confighttp::auth::register_routes(server);
     confighttp::assets::register_routes(server);
     confighttp::apps::register_routes(server);
+    confighttp::sparxie::register_routes(server);
+    confighttp::apps_scan::register_routes(server);
+    confighttp::dualsense::register_routes(server);
     confighttp::configuration::register_routes(server);
     confighttp::clients::register_routes(server);
+    confighttp::pairing::register_routes(server);
     confighttp::diagnostics::register_routes(server);
+    confighttp::doctor::register_routes(server);
+    confighttp::gpu_driver_guard::register_routes(server);
     confighttp::runtime::register_routes(server);
     confighttp::integrations::register_routes(server);
+    confighttp::network::register_routes(server);
+    confighttp::systeminfo::register_routes(server);
+    confighttp::telemetry_api::register_routes(server);
+    confighttp::ui_layout::register_routes(server);
     confighttp::proxies::register_routes(server);
     file_mapping::config_http::register_routes(server);
     ai::http::register_routes(server);
@@ -43,6 +64,11 @@ namespace confighttp {
     // basic-auth via the lambda below.
     clipboard_http::register_routes(server,
       [](clipboard_http::resp_https_t resp, clipboard_http::req_https_t req) {
+        return authenticate(std::move(resp), std::move(req));
+      });
+    // Files the user copied, offered to clients through the clipboard (kind 4).
+    file_transfer_http::register_routes(server,
+      [](file_transfer_http::resp_https_t resp, file_transfer_http::req_https_t req) {
         return authenticate(std::move(resp), std::move(req));
       });
     text_context::http::register_routes(server,

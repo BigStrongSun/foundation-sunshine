@@ -4,12 +4,16 @@
  */
 #define BOOST_BIND_GLOBAL_PLACEHOLDERS
 
-extern "C" {
-#include <moonlight-common-c/src/Limelight-internal.h>
-#include <moonlight-common-c/src/Rtsp.h>
-#include <libavcodec/avcodec.h>
-}
+// Limelight-internal.h includes C11 atomics. Pre-include the header outside
+// the C-linkage block so libstdc++ does not parse its C++ templates as C.
+#include <stdatomic.h>
 
+extern "C" {
+#include <libavcodec/avcodec.h>
+#include <moonlight-common-c/src/Limelight-internal.h>
+#include <moonlight-common-c/src/RtpCcfb.h>
+#include <moonlight-common-c/src/Rtsp.h>
+}
 
 // standard includes
 #include <algorithm>
@@ -26,32 +30,39 @@ extern "C" {
 #include <vector>
 
 // lib includes
-#include <boost/atomic.hpp>
-#include <boost/asio.hpp>
-#include <boost/bind.hpp>
 #include <boost/algorithm/string/predicate.hpp>
+#include <boost/asio.hpp>
+#include <boost/atomic.hpp>
+#include <boost/bind.hpp>
 
 // local includes
 #include "clipboard_bridge.h"
 #if !defined(_WIN32)
   #include "clipboard_host.h"
 #endif
-#include "text_context/bridge.h"
 #include "config.h"
 #include "cursor_channel.h"
+#include "ds5/control_extension.h"
 #include "globals.h"
 #include "hdr/dynamic_hdr_selection.h"
 #include "input.h"
 #include "logging.h"
 #include "network.h"
-#include "pyrowave/runtime.h"
-#include "pyrowave/packet.h"
 #include "nvhttp.h"
+#include "pyrowave/packet.h"
+#include "pyrowave/runtime.h"
 #include "rtsp.h"
+#include "spatial_transport/mat_live_session.h"
+#include "src/log_text.h"
 #include "stream.h"
+#ifdef _WIN32
+  #include "usb_stream_tunnel.h"
+#endif
+#include "streaming/client_framerate.h"
+#include "streaming/expected_failures.h"
 #include "streaming/fec.h"
 #include "sync.h"
-#include "spatial_transport/mat_live_session.h"
+#include "text_context/bridge.h"
 #include "video.h"
 
 namespace asio = boost::asio;
@@ -247,10 +258,10 @@ namespace rtsp_stream {
     using release_claim_fn_t = std::function<void(std::uint32_t)>;
 
     socket_t(boost::asio::io_context &io_context,
-             std::function<void(tcp::socket &sock, launch_session_t &, msg_t &&)> &&handle_data_fn,
-             claim_plaintext_fn_t &&claim_plaintext_fn,
-             claim_encrypted_fn_t &&claim_encrypted_fn,
-             release_claim_fn_t &&release_claim_fn):
+      std::function<void(tcp::socket &sock, launch_session_t &, msg_t &&)> &&handle_data_fn,
+      claim_plaintext_fn_t &&claim_plaintext_fn,
+      claim_encrypted_fn_t &&claim_encrypted_fn,
+      release_claim_fn_t &&release_claim_fn):
         handle_data_fn { std::move(handle_data_fn) },
         claim_plaintext_fn { std::move(claim_plaintext_fn) },
         claim_encrypted_fn { std::move(claim_encrypted_fn) },
@@ -281,9 +292,9 @@ namespace rtsp_stream {
         sock,
         boost::asio::buffer(&initial_type_and_length, sizeof(initial_type_and_length)),
         boost::bind(&socket_t::handle_initial_read,
-                    shared_from_this(),
-                    boost::asio::placeholders::error,
-                    boost::asio::placeholders::bytes_transferred));
+          shared_from_this(),
+          boost::asio::placeholders::error,
+          boost::asio::placeholders::bytes_transferred));
     }
 
     static void
@@ -301,11 +312,11 @@ namespace rtsp_stream {
         boost::asio::async_read(
           socket->sock,
           boost::asio::buffer(socket->begin + sizeof(socket->initial_type_and_length),
-                              sizeof(encrypted_rtsp_header_t) - sizeof(socket->initial_type_and_length)),
+            sizeof(encrypted_rtsp_header_t) - sizeof(socket->initial_type_and_length)),
           boost::bind(&socket_t::handle_initial_encrypted_header_rest,
-                      socket->shared_from_this(),
-                      boost::asio::placeholders::error,
-                      boost::asio::placeholders::bytes_transferred));
+            socket->shared_from_this(),
+            boost::asio::placeholders::error,
+            boost::asio::placeholders::bytes_transferred));
         return;
       }
 
@@ -321,15 +332,15 @@ namespace rtsp_stream {
       socket->sock.async_read_some(
         boost::asio::buffer(socket->begin, static_cast<std::size_t>(std::end(socket->msg_buf) - socket->begin)),
         boost::bind(&socket_t::handle_read_plaintext,
-                    socket->shared_from_this(),
-                    boost::asio::placeholders::error,
-                    boost::asio::placeholders::bytes_transferred));
+          socket->shared_from_this(),
+          boost::asio::placeholders::error,
+          boost::asio::placeholders::bytes_transferred));
     }
 
     static void
     handle_initial_encrypted_header_rest(std::shared_ptr<socket_t> &socket,
-                                         const boost::system::error_code &ec,
-                                         std::size_t bytes) {
+      const boost::system::error_code &ec,
+      std::size_t bytes) {
       if (ec || bytes < sizeof(encrypted_rtsp_header_t) - sizeof(socket->initial_type_and_length)) {
         BOOST_LOG(debug) << "RTSP: unable to read initial encrypted header: "sv << ec.message();
         boost::system::error_code close_ec;
@@ -345,7 +356,7 @@ namespace rtsp_stream {
     void
     read() {
       if (begin == std::end(msg_buf) || (session->rtsp_cipher && begin + sizeof(encrypted_rtsp_header_t) >= std::end(msg_buf))) {
-        BOOST_LOG(error) << "RTSP: read(): Exceeded maximum rtsp packet size: "sv << msg_buf.size();
+        BOOST_LOG(error) << describe_oversized_rtsp_message("read()"sv, remote_address, static_cast<std::uint64_t>(begin - msg_buf.data()), msg_buf.size(), false);
 
         respond(sock, *session, nullptr, 400, "BAD REQUEST", 0, {});
 
@@ -413,9 +424,9 @@ namespace rtsp_stream {
 
       auto payload_length = header->payload_length();
 
-      // Check if we have enough space to read this message
-      if (socket->begin + sizeof(*header) + payload_length >= std::end(socket->msg_buf)) {
-        BOOST_LOG(error) << "RTSP: handle_read_encrypted_header(): Exceeded maximum rtsp packet size: "sv << socket->msg_buf.size();
+      // Check if we have enough space to read this message (the length is the peer's: it is checked without adding to it)
+      if (!rtsp_message_fits(socket->msg_buf.size(), static_cast<std::size_t>(socket->begin - socket->msg_buf.data()), sizeof(*header), payload_length)) {
+        BOOST_LOG(error) << describe_oversized_rtsp_message("handle_read_encrypted_header()"sv, socket->remote_address, std::uint64_t { sizeof(*header) } + payload_length, socket->msg_buf.size());
 
         if (socket->session) {
           respond(socket->sock, *socket->session, nullptr, 400, "BAD REQUEST", 0, {});
@@ -514,7 +525,7 @@ namespace rtsp_stream {
     void
     read_plaintext_payload() {
       if (begin == std::end(msg_buf)) {
-        BOOST_LOG(error) << "RTSP: read_plaintext_payload(): Exceeded maximum rtsp packet size: "sv << msg_buf.size();
+        BOOST_LOG(error) << describe_oversized_rtsp_message("read_plaintext_payload()"sv, remote_address, static_cast<std::uint64_t>(begin - msg_buf.data()), msg_buf.size(), false);
 
         respond(sock, *session, nullptr, 400, "BAD REQUEST", 0, {});
 
@@ -670,7 +681,7 @@ namespace rtsp_stream {
     tcp::socket sock;
     boost::asio::steady_timer handshake_timer;
 
-    std::array<char, 2048> msg_buf;
+    std::array<char, RTSP_MAX_MESSAGE_SIZE> msg_buf;
 
     char *crlf;
     char *begin = msg_buf.data();
@@ -743,12 +754,27 @@ namespace rtsp_stream {
 
     void
     handle_msg(tcp::socket &sock, launch_session_t &session, msg_t &&req) {
+      // Every step is timed against the launch request and the step before it: a slow connect shows here whether the
+      // host spent the time in a handler or the client spent it between two requests.
+      const auto step_begin = std::chrono::steady_clock::now();
+      const std::string step_name = std::string { req->message.request.command ? std::string_view { req->message.request.command } : std::string_view {} } +
+                                    ' ' + std::string { req->message.request.target ? std::string_view { req->message.request.target } : std::string_view {} };
       auto func = _map_cmd_cb.find(req->message.request.command);
       if (func != std::end(_map_cmd_cb)) {
         func->second(this, sock, session, std::move(req));
       }
       else {
         cmd_not_found(sock, session, std::move(req));
+      }
+      {
+        const auto step_end = std::chrono::steady_clock::now();
+        const auto millis = [](std::chrono::steady_clock::duration d) {
+          return std::chrono::duration_cast<std::chrono::milliseconds>(d).count();
+        };
+        BOOST_LOG(info) << "RTSP "sv << step_name << ": handled in "sv << millis(step_end - step_begin) << " ms, "sv
+                        << millis(step_begin - session.last_rtsp_step) << " ms after the previous step, "sv
+                        << millis(step_begin - session.created) << " ms after the launch request"sv;
+        session.last_rtsp_step = step_end;
       }
 
       boost::system::error_code ec;
@@ -760,6 +786,12 @@ namespace rtsp_stream {
 
     void
     handle_accept(const boost::system::error_code &ec) {
+      if (streaming::accept_was_cancelled(ec)) {
+        // stop() closes the acceptor, which cancels the pending accept: this is the normal shutdown, not a failure
+        BOOST_LOG(debug) << "RTSP accept cancelled: "sv << ec.message();
+        return;
+      }
+
       if (ec) {
         BOOST_LOG(error) << "Couldn't accept incoming connections: "sv << ec.message();
 
@@ -1201,6 +1233,14 @@ namespace rtsp_stream {
     respond(sock, session, &option, 200, "OK", req->sequenceNumber, {});
   }
 
+  static bool
+  supports_video_ccfb(const launch_session_t &session) {
+#ifdef _WIN32
+    if (session.direct_usb_video) return false;
+#endif
+    return !session.control_only;
+  }
+
   void
   cmd_describe(rtsp_server_t *server, tcp::socket &sock, launch_session_t &session, msg_t &&req) {
     OPTION_ITEM option {};
@@ -1216,23 +1256,36 @@ namespace rtsp_stream {
     // Tell the client about our supported features
     {
       auto caps = (uint32_t) platf::get_capabilities(session.client_gamepad);
-      // Advertise clipboard sync only when the user opted in AND a user-session
-      // GUI agent is currently subscribed; otherwise the client would attempt
-      // sync into a black hole.
-      if (config::input.clipboard_sync && clipboard_bridge::bridge_t::instance().gui_alive()) {
-        caps |= platf::platform_caps::clipboard_text;
+      // Advertise clipboard sync only when the user opted in AND a clipboard
+      // consumer is present and alive. Inbound dispatch no longer asks (see the
+      // IDX_CLIPBOARD handler in stream.cpp), but this is the host telling the
+      // client that anything it sends has somewhere to land, so offering the
+      // capability with no consumer at all would still be a black hole.
+      {
+        // The decision is made once per session, here, so a client that reports "clipboard does not work" can be answered from the log: say why it was not offered.
+        auto &clipboard = clipboard_bridge::bridge_t::instance();
+        std::int64_t agent_age_ms = -1;
+        const auto offer = config::input.clipboard_sync ? clipboard.agent_state(&agent_age_ms) : clipboard_bridge::offer_e::off_config;
+        clipboard.note_offer(session.id, offer);
+        if (offer == clipboard_bridge::offer_e::offered) {
+          caps |= platf::platform_caps::clipboard_text;
 #if defined(_WIN32)
-        // The Windows GUI agent implements image capture/apply in-process.
-        constexpr bool images = true;
+          // The Windows GUI agent implements image capture/apply in-process.
+          constexpr bool images = true;
 #else
-        // On Linux the host provider only reaches images through the
-        // compositor's data-control protocol (platform/linux/clipboard_image):
-        // klipper carries strings, so without that protocol image frames would
-        // have nowhere to land.
-        const bool images = clipboard_host::image_available();
+          // On Linux the host provider only reaches images through the
+          // compositor's data-control protocol (platform/linux/clipboard_image):
+          // klipper carries strings, so without that protocol image frames would
+          // have nowhere to land.
+          const bool images = clipboard_host::image_available();
 #endif
-        if (images) {
-          caps |= platf::platform_caps::clipboard_image;
+          if (images) {
+            caps |= platf::platform_caps::clipboard_image;
+          }
+        }
+        else {
+          BOOST_LOG(info) << "Clipboard sync is not offered to this client: "sv << clipboard_bridge::offer_name(offer)
+                          << (agent_age_ms >= 0 ? ", the Panel agent was last heard "s + std::to_string(agent_age_ms / 1000) + " s ago"s : ", the Panel agent has not checked in since the service started"s);
         }
       }
       if (cursor_channel::producer_available()) {
@@ -1241,9 +1294,14 @@ namespace rtsp_stream {
       if (text_context::bridge_t::instance().gui_alive()) {
         caps |= platf::platform_caps::remote_text_context;
       }
+      if (session.rtsp_cipher) {
+        caps |= platf::platform_caps::endpoint_auto_refresh;
+        ss << "a=x-ss-general.endpointAutoRefreshVersion:1" << std::endl;
+      }
       if (platf::query_session_locked().has_value()) {
         caps |= platf::platform_caps::host_session_state;
       }
+      caps |= platf::platform_caps::bitrate_callback;
       ss << "a=x-ss-general.featureFlags:" << caps << std::endl;
 #ifdef _WIN32
       if (config::input.mouse && (caps & platf::platform_caps::pen_touch)) {
@@ -1251,6 +1309,10 @@ namespace rtsp_stream {
       }
 #endif
     }
+
+    // DualSense control extensions (0x5515 output, 0x5516 input status). The namespace is a
+    // versioned string, not a capability bit; a client that does not know it ignores the line.
+    ss << "a=" << ds5::control_extension::host_attribute << ':' << ds5::control_extension::host_answer << std::endl;
 
     // Always request new control stream encryption if the client supports it
     uint32_t encryption_flags_supported = SS_ENC_CONTROL_V2 | SS_ENC_AUDIO | SS_ENC_MIC;
@@ -1266,7 +1328,8 @@ namespace rtsp_stream {
       // didn't explicitly opt in, but it otherwise has support.
       if (encryption_mode == config::ENCRYPTION_MODE_MANDATORY) {
         encryption_flags_requested |= SS_ENC_VIDEO | SS_ENC_AUDIO | SS_ENC_MIC;
-      } else {
+      }
+      else {
         // Even if not mandatory, request audio and mic encryption if encryption is enabled
         // This ensures clients that check encryptionRequested will enable audio and MIC encryption
         encryption_flags_requested |= SS_ENC_AUDIO | SS_ENC_MIC;
@@ -1297,8 +1360,11 @@ namespace rtsp_stream {
 
     ss << "a=x-ss-general.encryptionSupported:" << encryption_flags_supported << std::endl;
     ss << "a=x-ss-video[0].fecControlVersion:1" << std::endl;
+    if (supports_video_ccfb(session)) {
+      ss << "a=" CCFB_HOST_ATTRIBUTE ":1" << std::endl;
+    }
     ss << "a=x-ss-general.encryptionRequested:" << encryption_flags_requested << std::endl;
-    
+
     // 记录加密请求状态用于调试
     BOOST_LOG(info) << "RTSP DESCRIBE encryption flags: supported=0x" << std::hex << encryption_flags_supported << std::dec
                     << ", requested=0x" << std::hex << encryption_flags_requested << std::dec
@@ -1321,11 +1387,13 @@ namespace rtsp_stream {
 
 #ifdef _WIN32
     // Clients that do not advertise CAPABILITY_PYROWAVE ignore this Windows
-    // extension and negotiate one of the legacy formats below. Do not
-    // advertise it if this host cannot create the Vulkan runtime device; that
-    // lets clients fall back before ANNOUNCE instead of failing on the first
-    // encoded frame.
-    if (pyrowave::is_server_runtime_available()) {
+    // extension and negotiate one of the legacy formats below. The advertisement
+    // is optimistic: the client's capability is not visible until ANNOUNCE, so
+    // the runtime probe runs (in its own process, once) only when a client
+    // actually selects the format there. A host whose probe fails stops
+    // advertising for the rest of the process, and the client falls back to a
+    // legacy format on its next connection.
+    if (pyrowave::may_advertise()) {
       // Select PyroWave only through the versioned x-ss-pyrowave contract.
       // Do not put its out-of-range numeric ID in the legacy bitStreamFormat
       // attribute, which older clients may parse.
@@ -1334,15 +1402,15 @@ namespace rtsp_stream {
       ss << "a=x-ss-pyrowave.payloadVersion:" << LI_PYROWAVE_PAYLOAD_VERSION << std::endl;
       ss << "a=x-ss-pyrowave.capabilityFlags:"
          << (LI_PYROWAVE_CAPABILITY_REASSEMBLY |
-             LI_PYROWAVE_CAPABILITY_FRAME_DEADLINE |
+              LI_PYROWAVE_CAPABILITY_FRAME_DEADLINE |
               LI_PYROWAVE_CAPABILITY_BLOCK_AWARE_FEC |
               LI_PYROWAVE_CAPABILITY_FRAME_METADATA |
-             LI_PYROWAVE_CAPABILITY_SDR_BT709_YUV420 |
-             LI_PYROWAVE_CAPABILITY_YUV_FULL_RANGE |
-             LI_PYROWAVE_CAPABILITY_YUV_LIMITED_RANGE |
-             LI_PYROWAVE_CAPABILITY_HDR10_PQ_BT2020 |
-             LI_PYROWAVE_CAPABILITY_HLG_BT2020 |
-             LI_PYROWAVE_CAPABILITY_DYNAMIC_HDR_MAPPING)
+              LI_PYROWAVE_CAPABILITY_SDR_BT709_YUV420 |
+              LI_PYROWAVE_CAPABILITY_YUV_FULL_RANGE |
+              LI_PYROWAVE_CAPABILITY_YUV_LIMITED_RANGE |
+              LI_PYROWAVE_CAPABILITY_HDR10_PQ_BT2020 |
+              LI_PYROWAVE_CAPABILITY_HLG_BT2020 |
+              LI_PYROWAVE_CAPABILITY_DYNAMIC_HDR_MAPPING)
          << std::endl;
       ss << "a=x-ss-pyrowave.maxPacketSize:" << LI_PYROWAVE_MAX_PACKET_SIZE << std::endl;
     }
@@ -1499,10 +1567,13 @@ namespace rtsp_stream {
     std::string fallback_value;
     OPTION_ITEM format_item {};
     OPTION_ITEM fallback_item {};
+    OPTION_ITEM endpoint_refresh_item {};
+    bool endpoint_refresh;
 
-    dynamic_hdr_response_headers_t(int format, std::string_view fallback_reason):
+    dynamic_hdr_response_headers_t(int format, std::string_view fallback_reason, bool endpoint_refresh = false):
         format_value(std::to_string(format)),
-        fallback_value(fallback_reason) {
+        fallback_value(fallback_reason),
+        endpoint_refresh(endpoint_refresh) {
       format_item.option = const_cast<char *>("X-SS-Dynamic-HDR");
       format_item.content = format_value.data();
       if (!fallback_value.empty()) {
@@ -1515,6 +1586,11 @@ namespace rtsp_stream {
     void
     attach(OPTION_ITEM &head) {
       head.next = &format_item;
+      if (endpoint_refresh) {
+        endpoint_refresh_item.option = const_cast<char *>("X-SS-Endpoint-Auto-Refresh");
+        endpoint_refresh_item.content = const_cast<char *>("1");
+        (fallback_value.empty() ? format_item : fallback_item).next = &endpoint_refresh_item;
+      }
     }
   };
 
@@ -1554,9 +1630,25 @@ namespace rtsp_stream {
     }
   };
 
+#ifdef _WIN32
+  static void
+  attach_direct_usb_video_header(OPTION_ITEM &head, OPTION_ITEM &video,
+    const launch_session_t &session) {
+    if (!session.direct_usb_video) return;
+    video.option = const_cast<char *>("X-SS-USB-Video-Version");
+    video.content = const_cast<char *>("1");
+    auto tail = &head;
+    while (tail->next) tail = tail->next;
+    tail->next = &video;
+  }
+#endif
+
   void
   cmd_announce(rtsp_server_t *server, tcp::socket &sock, launch_session_t &session, msg_t &&req) {
     OPTION_ITEM option {};
+#ifdef _WIN32
+    OPTION_ITEM usb_video_option {};
+#endif
 
     // I know these string literals will not be modified
     option.option = const_cast<char *>("CSeq");
@@ -1574,10 +1666,13 @@ namespace rtsp_stream {
         BOOST_LOG(debug) << "Ignoring duplicate ANNOUNCE for launch session "sv << session.id;
         dynamic_hdr_response_headers_t dynamic_hdr_headers(
           session.negotiated_dynamic_hdr_format,
-          session.negotiated_dynamic_hdr_fallback);
+          session.negotiated_dynamic_hdr_fallback, session.endpoint_auto_refresh);
         dynamic_hdr_headers.attach(option);
         mat_live_response_headers_t mat_headers(session);
         mat_headers.attach(option);
+#ifdef _WIN32
+        attach_direct_usb_video_header(option, usb_video_option, session);
+#endif
         respond(sock, session, &option, 200, "OK", req->sequenceNumber, {});
       }
       else {
@@ -1631,12 +1726,29 @@ namespace rtsp_stream {
         if (!val.empty() && val.back() == ' ') {
           val = val.substr(0, val.size() - 1);
         }
+        if ((name == "x-ml-general.endpointAutoRefreshVersion"sv || name == "x-ml-video.usbStreamVersion"sv) && args.contains(name)) {
+          respond(sock, session, &option, 400, "Duplicate transport version", req->sequenceNumber, {});
+          return;
+        }
         auto [entry, inserted] = args.emplace(name, val);
         if (!inserted && (name == "x-ml-audio.codec" || name.starts_with("x-ml-audio.mat-"))) {
           respond(sock, session, &option, 400, "Bad Request", req->sequenceNumber, {});
           return;
         }
       }
+    }
+
+    // Keep the attributes the client actually sent, before the defaults
+    // below. Family rules rely on absence (a vanilla x-nv only SDP), so a
+    // defaulted value must not look like client evidence.
+    // SDP attribute lines: RFC 8866 section 8.2.4. The method is RFC 2326
+    // section 10.3 (RTSP 1.0); RFC 7826 Appendix I.1 removes ANNOUNCE.
+    // Record keys: client-family-rfc8866-sdp-20261103,
+    // client-family-rfc2326-rtsp-20261103, client-family-rfc7826-rtsp2-20261103.
+    client_family::observation_t family_observation;
+    family_observation.now = client_family::unix_now();
+    for (const auto &[name, value] : args) {
+      client_family::add_sdp(family_observation, name, value);
     }
 
     // Initialize any omitted parameters to defaults
@@ -1674,7 +1786,7 @@ namespace rtsp_stream {
 
     std::int64_t configuredBitrateKbps;
     int client_fec = video_fec::host_preference;
-    config.audio.flags[audio::config_t::HOST_AUDIO] = session.host_audio;
+    config.audio.flags[audio::config_t::HOST_AUDIO] = session.host_audio || config::audio.host_audio;
     // Set inside the SDP parse below; consumed by the dynamic HDR selection.
     bool post_process_hdr_active = false;
     // Signal-preserving neural filter; declared unconditionally so the policy resolve
@@ -1765,8 +1877,7 @@ namespace rtsp_stream {
           // the client would still expect AC3 bitstream and play garbage,
           // so reject the ANNOUNCE explicitly to force the client to retry
           // with a valid configuration.
-          AVCodecID needed = (config.audio.codec == audio::CODEC_EAC3)
-                                 ? AV_CODEC_ID_EAC3 : AV_CODEC_ID_AC3;
+          AVCodecID needed = (config.audio.codec == audio::CODEC_EAC3) ? AV_CODEC_ID_EAC3 : AV_CODEC_ID_AC3;
           const char *codecName = (config.audio.codec == audio::CODEC_EAC3) ? "E-AC3" : "AC3";
           if (config.audio.channels > 6) {
             BOOST_LOG(warning) << codecName << " passthrough rejected: "sv
@@ -1798,12 +1909,33 @@ namespace rtsp_stream {
       config.packetsize = getArg("x-nv-video[0].packetSize"sv);
       config.minRequiredFecPackets = getArg("x-nv-vqos[0].fec.minRequiredFecPackets"sv);
       config.mlFeatureFlags = getArg("x-ml-general.featureFlags"sv);
+      // The client offers its DualSense extensions in x-ml-general.ds5Extensions. Without the
+      // attribute the mask stays empty and neither new message is ever sent or accepted.
+      if (const auto offered = args.find(ds5::control_extension::client_attribute); offered != args.end()) {
+        config.ds5ExtensionMask = ds5::control_extension::parse_sdp_value(offered->second);
+      }
+      else {
+        config.ds5ExtensionMask = 0;
+      }
+      if (auto refresh = args.find("x-ml-general.endpointAutoRefreshVersion"sv); refresh != args.end()) {
+        if (refresh->second != "1" || !session.rtsp_cipher || config.controlProtocolType != 13 ||
+            (config.mlFeatureFlags & (ML_FF_SESSION_ID_V1 | ML_FF_ENDPOINT_AUTO_REFRESH)) !=
+              (ML_FF_SESSION_ID_V1 | ML_FF_ENDPOINT_AUTO_REFRESH)) {
+          respond(sock, session, &option, 400, "Invalid endpoint refresh negotiation", req->sequenceNumber, {});
+          return;
+        }
+        config.endpoint_auto_refresh = true;
+      }
       BOOST_LOG(debug) << "Moonlight feature flags: 0x" << std::hex << config.mlFeatureFlags
-                      << std::dec << ", remote_text_context="
-                      << ((config.mlFeatureFlags & ML_FF_REMOTE_TEXT_CONTEXT) != 0);
+                       << std::dec << ", remote_text_context="
+                       << ((config.mlFeatureFlags & ML_FF_REMOTE_TEXT_CONTEXT) != 0);
       config.audioQosType = getArg("x-nv-aqos.qosTrafficType"sv);
       config.videoQosType = getArg("x-nv-vqos[0].qosTrafficType"sv);
       config.encryptionFlagsEnabled = getArg("x-ss-general.encryptionEnabled"sv);
+      const auto ccfb = args.find(CCFB_CLIENT_ATTRIBUTE);
+      config.video_ccfb = supports_video_ccfb(session) && session.setup_video && config.controlProtocolType == 13 &&
+                          (config.encryptionFlagsEnabled & SS_ENC_CONTROL_V2) &&
+                          ccfb != args.end() && ccfb->second == "1";
       const auto fec_summary = args.find("x-ml-video.fecSummaryVersion"sv);
       config.fec_feedback = fec_summary != args.end() && fec_summary->second == "1" && config.controlProtocolType == 13;
       if (const auto requested = args.find("x-ml-video.fecPercentage"sv); requested != args.end()) {
@@ -1825,6 +1957,11 @@ namespace rtsp_stream {
       monitor.width = getArg("x-nv-video[0].clientViewportWd"sv);
       BOOST_LOG(info) << "Client requested stream resolution (clientViewport): " << monitor.width << "x" << monitor.height;
       monitor.framerate = getArg("x-nv-video[0].maxFPS"sv);
+      if (const auto usable = streaming::usable_client_framerate(monitor.framerate); usable != monitor.framerate) {
+        // the capture pacing divides by this rate: a client that announces 0 would crash the host at its first frame
+        BOOST_LOG(warning) << "Client announced an unusable frame rate ("sv << monitor.framerate << "), streaming at "sv << usable << " fps"sv;
+        monitor.framerate = usable;
+      }
       monitor.bitrate = getArg("x-nv-vqos[0].bw.maximumBitrateKbps"sv);
       monitor.slicesPerFrame = getArg("x-nv-video[0].videoEncoderSlicesPerFrame"sv);
       monitor.numRefFrames = getArg("x-nv-video[0].maxNumReferenceFrames"sv);
@@ -1836,15 +1973,16 @@ namespace rtsp_stream {
         const auto requested_color_space = monitor.encoderCscMode >> 1;
         const auto requested_range = (monitor.encoderCscMode & 0x1) != 0 ? "full"sv : "limited"sv;
         const auto requested_color_space_name = requested_color_space == 1 ? "BT.709"sv :
-          requested_color_space == 2 ? "BT.2020"sv : "unknown"sv;
-        const auto requested_range_name = requested_color_space == 1 || requested_color_space == 2
-          ? requested_range
-          : "invalid"sv;
+                                                requested_color_space == 2 ? "BT.2020"sv :
+                                                                             "unknown"sv;
+        const auto requested_range_name = requested_color_space == 1 || requested_color_space == 2 ? requested_range : "invalid"sv;
         const auto requested_dynamic_range_name = monitor.dynamicRange == 0 ? "SDR"sv :
-          monitor.dynamicRange == 1 ? "HDR10/PQ"sv :
-          monitor.dynamicRange == 2 ? "HLG"sv : "unknown"sv;
-        const auto requested_bit_depth = monitor.dynamicRange == 0 ? 8 :
-          monitor.dynamicRange == 1 || monitor.dynamicRange == 2 ? 10 : 0;
+                                                  monitor.dynamicRange == 1 ? "HDR10/PQ"sv :
+                                                  monitor.dynamicRange == 2 ? "HLG"sv :
+                                                                              "unknown"sv;
+        const auto requested_bit_depth = monitor.dynamicRange == 0                              ? 8 :
+                                         monitor.dynamicRange == 1 || monitor.dynamicRange == 2 ? 10 :
+                                                                                                  0;
         BOOST_LOG(info) << "PyroWave client color request: dynamicRange="
                         << requested_dynamic_range_name
                         << ", colorspace=" << requested_color_space_name
@@ -1855,7 +1993,7 @@ namespace rtsp_stream {
       }
       if (pyrowave::is_experimental_video_format(static_cast<std::uint32_t>(monitor.videoFormat)) &&
           (!pyrowave::is_server_video_format_available(static_cast<std::uint32_t>(monitor.videoFormat)) ||
-           !pyrowave::is_server_runtime_available())) {
+            !pyrowave::is_server_runtime_available())) {
         BOOST_LOG(warning) << "Rejecting experimental PyroWave video format: server encoder is not available"sv;
         respond(sock, session, &option, 415, "UNSUPPORTED MEDIA TYPE", req->sequenceNumber, {});
         return;
@@ -1902,13 +2040,11 @@ namespace rtsp_stream {
         const auto payload_version = parse_pyrowave_u16("x-ml-pyrowave.payloadVersion"sv);
         const auto capability_flags = parse_pyrowave_u32("x-ml-pyrowave.capabilityFlags"sv);
         const auto max_packet_size = parse_pyrowave_u32("x-ml-pyrowave.maxPacketSize"sv);
-        const auto range_capability = is_full_range
-          ? LI_PYROWAVE_CAPABILITY_YUV_FULL_RANGE
-          : LI_PYROWAVE_CAPABILITY_YUV_LIMITED_RANGE;
+        const auto range_capability = is_full_range ? LI_PYROWAVE_CAPABILITY_YUV_FULL_RANGE : LI_PYROWAVE_CAPABILITY_YUV_LIMITED_RANGE;
         const auto required_capabilities =
-          (monitor.dynamicRange == 1 ? LI_PYROWAVE_REQUIRED_HDR10_BASE_CAPABILITIES :
-           monitor.dynamicRange == 2 ? LI_PYROWAVE_REQUIRED_HLG_BASE_CAPABILITIES :
-           LI_PYROWAVE_REQUIRED_SDR_BASE_CAPABILITIES) |
+          (monitor.dynamicRange == 1  ? LI_PYROWAVE_REQUIRED_HDR10_BASE_CAPABILITIES :
+            monitor.dynamicRange == 2 ? LI_PYROWAVE_REQUIRED_HLG_BASE_CAPABILITIES :
+                                        LI_PYROWAVE_REQUIRED_SDR_BASE_CAPABILITIES) |
           range_capability;
         LI_PYROWAVE_CAPABILITIES server_capabilities {
           .protocolVersion = LI_PYROWAVE_PROTOCOL_VERSION,
@@ -1928,11 +2064,7 @@ namespace rtsp_stream {
         };
         LI_PYROWAVE_CAPABILITIES negotiated_capabilities {};
         if (!protocol_version || !bitstream_version || !payload_version || !capability_flags ||
-            !max_packet_size || LiPyrowaveNegotiate(
-              &server_capabilities,
-              &client_capabilities,
-              required_capabilities,
-              &negotiated_capabilities) != LI_PYROWAVE_NEGOTIATION_OK) {
+            !max_packet_size || LiPyrowaveNegotiate(&server_capabilities, &client_capabilities, required_capabilities, &negotiated_capabilities) != LI_PYROWAVE_NEGOTIATION_OK) {
           BOOST_LOG(warning) << "Rejecting experimental PyroWave video format: client capability contract is incompatible"sv;
           respond(sock, session, &option, 415, "UNSUPPORTED MEDIA TYPE", req->sequenceNumber, {});
           return;
@@ -1979,6 +2111,7 @@ namespace rtsp_stream {
         monitor.pre_encode_filter = platf::pre_encode_filter_e::external_neural_enhancement;
         monitor.enhancement_backend = session.dlssnr_backend;
       }
+      monitor.nr_app_allowed = session.dlssnr_params.enabled;
       auto &nr_config = monitor.pre_encode_filter_config;
       nr_config.nr_scale_percent = session.dlssnr_scale_percent;
       nr_config.nr_intensity = session.dlssnr_params.intensity;
@@ -2011,25 +2144,15 @@ namespace rtsp_stream {
 
       int clientRefreshRateX100 = getArg("x-nv-video[0].clientRefreshRateX100"sv);
 
-      // Only use clientRefreshRateX100 if it's within 2% of maxFPS
-      bool useClientRefreshRate = false;
-      if (clientRefreshRateX100 > 0 && monitor.framerate > 0) {
-        double ratio = (clientRefreshRateX100 / 100.0) / monitor.framerate;
-        useClientRefreshRate = (ratio > 0.98 && ratio < 1.02);
-      }
+      // The fractional refresh (the client's display rate times 100) may only refine the effective rate,
+      // never exceed it: the fallback and the cap that replaced an unusable maxFPS bind this path too,
+      // or capture pacing and the encoder would run above the rate the announcement allows.
+      const auto frame_rate = streaming::effective_frame_rate(clientRefreshRateX100, monitor.framerate);
+      monitor.frameRateNum = frame_rate.num;
+      monitor.frameRateDen = frame_rate.den;
 
-      if (useClientRefreshRate) {
-        int remainder = clientRefreshRateX100 % 100;
-        monitor.frameRateNum = (remainder == 0) ? clientRefreshRateX100 / 100 : clientRefreshRateX100;
-        monitor.frameRateDen = (remainder == 0) ? 1 : 100;
-
-        BOOST_LOG(info) << "Client framerate: " << clientRefreshRateX100 / 100.0 << " fps ("
-                        << monitor.frameRateNum << "/" << monitor.frameRateDen << ")";
-      }
-      else {
-        monitor.frameRateNum = monitor.framerate;
-        monitor.frameRateDen = 1;
-      }
+      BOOST_LOG(info) << "Client framerate: " << monitor.get_effective_framerate() << " fps ("
+                      << monitor.frameRateNum << "/" << monitor.frameRateDen << ")";
 
       configuredBitrateKbps = getArg("x-ml-video.configuredBitrateKbps"sv);
 
@@ -2104,7 +2227,7 @@ namespace rtsp_stream {
                                  0;
     config.monitor.bitrate_budget = std::make_shared<streaming::bitrate_budget_t>(
       static_cast<int>(std::min<std::int64_t>(total_request, std::numeric_limits<int>::max())),
-      config::video.max_bitrate, audio_reserve, has_total_request ? 500 : 0,
+      config::host_max_bitrate_kbps(), audio_reserve, has_total_request ? 500 : 0,
       initial_fec, automatic_fec);
     config.monitor.bitrate = config.monitor.bitrate_budget->applied().encoder_kbps;
     BOOST_LOG(debug) << "Session bitrate budget: " << config.monitor.bitrate_budget->total()
@@ -2149,9 +2272,7 @@ namespace rtsp_stream {
     config.monitor.dynamic_hdr_format = hdr::to_wire(dynamic_hdr_selection.format);
     session.negotiated_dynamic_hdr_format = config.monitor.dynamic_hdr_format;
     session.negotiated_dynamic_hdr_fallback =
-      dynamic_hdr_selection.fallback_reason != hdr::dynamic_hdr_fallback_e::none
-        ? std::string(hdr::to_string(dynamic_hdr_selection.fallback_reason))
-        : std::string {};
+      dynamic_hdr_selection.fallback_reason != hdr::dynamic_hdr_fallback_e::none ? std::string(hdr::to_string(dynamic_hdr_selection.fallback_reason)) : std::string {};
     if (pyrowave::is_experimental_video_format(static_cast<std::uint32_t>(config.monitor.videoFormat)) &&
         dynamic_hdr_request.caps_mask != 0 &&
         dynamic_hdr_request.preference != hdr::dynamic_hdr_preference_e::hdr10_only &&
@@ -2178,8 +2299,33 @@ namespace rtsp_stream {
     // 检测是否仅控制流会话（只有 control 流被设置，没有 video 和 audio）
     session.control_only = session.setup_control && !session.setup_video && !session.setup_audio;
     if (session.control_only) {
-      BOOST_LOG(info) << "Control-only session detected: client ["sv << session.client_name << "] will only provide input control"sv;
+      BOOST_LOG(info) << "Control-only session detected: client "sv << logging::quoted_name(session.client_name) << " will only provide input control"sv;
     }
+
+#ifdef _WIN32
+    const auto usb_video = args.find("x-ml-video.usbStreamVersion"sv);
+    if (session.direct_usb_video || usb_video != args.end()) {
+      // videoBroadcastThread drops every frame above stream::max_encodable_frame_bytes(packetsize), and
+      // the regular path leaves that ceiling to the client's packet size. Direct USB holds it to the
+      // ceiling of the smallest packet size Moonlight clients negotiate (1024 bytes, moonlight-common-c's
+      // remote IPv4 cap), so a smaller request is refused here instead of dropping frames once the
+      // session runs.
+      constexpr int moonlight_min_packetsize = 1024;
+      const auto usb_min_frame_bytes = stream::max_encodable_frame_bytes(moonlight_min_packetsize);
+      const bool usb_packet_size_ok = config.packetsize <= 65000 &&
+                                      stream::max_encodable_frame_bytes(config.packetsize) >= usb_min_frame_bytes;
+      if (!usb_packet_size_ok) {
+        BOOST_LOG(warning) << "Rejecting direct USB video: packet size "sv << config.packetsize
+                           << " cannot carry a "sv << usb_min_frame_bytes << "-byte frame"sv;
+      }
+      if (!session.direct_usb_video || !session.direct_usb_video->active() || usb_video == args.end() ||
+          usb_video->second != "1" || !session.setup_video || session.control_only ||
+          !usb_packet_size_ok) {
+        respond(sock, session, &option, 461, "Direct USB Video Unavailable", req->sequenceNumber, {});
+        return;
+      }
+    }
+#endif
 
     // Check that any required encryption is enabled
     // 对于仅控制流会话，跳过视频/音频加密检查
@@ -2212,17 +2358,27 @@ namespace rtsp_stream {
 
     live_lease_guard.disable();
     session.stream_announce_payload = std::move(announce_payload);
+    session.endpoint_auto_refresh = config.endpoint_auto_refresh;
     session.stream_session_started = true;
     session.mat_live_selected = config.audio.codec == audio::CODEC_MAT_LIVE;
     if (session.mat_live_selected) BOOST_LOG(info) << "Native live MAT negotiated: AEAD counter64; no finite replay";
     session.nvidia_vsync_lease.reset();
+    session.touch_keyboard_lease.reset();
+
+    if (!session.client_cert_uuid.empty()) {
+      family_observation.now = client_family::unix_now();
+      nvhttp::observe_client_family(session.client_cert_uuid, family_observation);
+    }
 
     dynamic_hdr_response_headers_t dynamic_hdr_headers(
       session.negotiated_dynamic_hdr_format,
-      session.negotiated_dynamic_hdr_fallback);
+      session.negotiated_dynamic_hdr_fallback, session.endpoint_auto_refresh);
     dynamic_hdr_headers.attach(option);
     mat_live_response_headers_t mat_headers(session);
     mat_headers.attach(option);
+#ifdef _WIN32
+    attach_direct_usb_video_header(option, usb_video_option, session);
+#endif
 
     respond(sock, session, &option, 200, "OK", req->sequenceNumber, {});
   }

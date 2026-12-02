@@ -55,6 +55,8 @@ namespace display_device {
 
     /**
      * @brief Initialize the singleton and perform the initial state recovery (if needed).
+     * @param skip_recovery Leave the recovery out (the safe mode after repeated failed starts, src/gpu_driver_guard.h): it reads the display stack, and a call
+     *                      into the graphics driver that does not return has held the start up before. The next normal start, or the end of the next stream, restores.
      * @returns A deinit_t instance that performs cleanup when destroyed.
      * @see deinit_t
      *
@@ -64,7 +66,7 @@ namespace display_device {
      * ```
      */
     static std::unique_ptr<deinit_t>
-    init();
+    init(bool skip_recovery = false);
 
     /**
      * @brief Result of trying to prepare display settings for a stream.
@@ -203,6 +205,15 @@ namespace display_device {
     bool
     is_display_on();
 
+    struct vdd_context_t {
+      std::string client_id;
+      std::string device_id;
+    };
+
+    /** A synchronized identity snapshot; friendly names cannot establish ownership. */
+    vdd_context_t
+    vdd_context();
+
     /**
      * @brief A deleted copy constructor for singleton pattern.
      * @note Public to ensure better error message.
@@ -285,14 +296,16 @@ namespace display_device {
     std::mutex mutex; /**< A mutex for ensuring thread-safety. */
     std::string current_vdd_client_id; /**< Current client ID associated with VDD monitor. */
     /**
-     * @brief The identifier the current VDD monitor was actually created with.
+     * @brief The identity the current VDD monitor was actually created with.
      * @details Shared mode creates the display as @c "shared_vdd" while
      *          @ref current_vdd_client_id keeps the real client id, and the
      *          Linux backend resolves a monitor by the EDID serial it derived
      *          from the creation identifier. Destroying by the client id would
-     *          therefore report success and leave the display behind.
+     *          therefore report success and leave the display behind, so every
+     *          destroy path names this identifier instead.
      */
-    std::string current_vdd_owner_id;
+    std::string current_vdd_identifier;
+    std::string current_vdd_device_id; /**< Connector this monitor was created as, paired with @ref current_vdd_identifier. */
     std::optional<vdd_utils::hdr_brightness_t> current_vdd_hdr_brightness; /**< HDR capabilities currently programmed into VDD. */
     std::string original_output_name; /**< Original output_name value before VDD device ID was set. */
     boost::optional<parsed_config_t::device_prep_e> current_device_prep; /**< Current device preparation mode, respecting client overrides. */

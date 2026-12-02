@@ -64,9 +64,13 @@ namespace {
 TEST_F(PairingPolicy, DisabledCertificateIsDeniedInBothVerificationModesAndAfterReload) {
   auto certificate = crypto::x509(first.x509);
   auto other = crypto::x509(second.x509);
+  const auto authorization = nvhttp::pairing::session_authorization(certificate.get());
+  ASSERT_FALSE(authorization.expired());
   ASSERT_TRUE(nvhttp::is_client_enabled("first"));
   ASSERT_EQ(nvhttp::pairing::verify_client_certificate(certificate.get(), false), nullptr);
   ASSERT_TRUE(nvhttp::set_client_enabled("first", false));
+  EXPECT_TRUE(authorization.expired());
+  EXPECT_TRUE(nvhttp::pairing::session_authorization(certificate.get()).expired());
   EXPECT_NE(nvhttp::pairing::verify_client_certificate(certificate.get(), false), nullptr);
   EXPECT_NE(nvhttp::pairing::verify_client_certificate(certificate.get(), true), nullptr);
   EXPECT_TRUE(nvhttp::pairing::client_uuid_for_cert(certificate.get()).empty());
@@ -77,6 +81,8 @@ TEST_F(PairingPolicy, DisabledCertificateIsDeniedInBothVerificationModesAndAfter
   EXPECT_TRUE(nvhttp::is_client_enabled("second"));
   EXPECT_NE(nvhttp::pairing::verify_client_certificate(certificate.get(), true), nullptr);
   ASSERT_TRUE(nvhttp::set_client_enabled("first", true));
+  EXPECT_TRUE(authorization.expired());
+  EXPECT_FALSE(nvhttp::pairing::session_authorization(certificate.get()).expired());
   EXPECT_EQ(nvhttp::pairing::verify_client_certificate(certificate.get(), false), nullptr);
   EXPECT_EQ(nvhttp::pairing::client_uuid_for_cert(certificate.get()), "first");
   std::ifstream file(config::nvhttp.file_state);
@@ -85,11 +91,116 @@ TEST_F(PairingPolicy, DisabledCertificateIsDeniedInBothVerificationModesAndAfter
 
 TEST_F(PairingPolicy, FailedPersistenceDoesNotReportSuccessOrChangeTrust) {
   auto certificate = crypto::x509(first.x509);
+  const auto authorization = nvhttp::pairing::session_authorization("first");
+  ASSERT_FALSE(authorization.expired());
   config::nvhttp.file_state = directory.string();
   EXPECT_FALSE(nvhttp::set_client_enabled("first", false));
+  EXPECT_FALSE(authorization.expired());
   EXPECT_TRUE(nvhttp::is_client_enabled("first"));
   EXPECT_EQ(nvhttp::pairing::verify_client_certificate(certificate.get(), false), nullptr);
   EXPECT_FALSE(nvhttp::set_client_enabled("unknown", false));
+}
+
+TEST_F(PairingPolicy, FailedUnpairPersistencePutsTheClientBackAndReportsFailure) {
+  auto certificate = crypto::x509(first.x509);
+  const auto session = nvhttp::pairing::session_authorization("first");
+  const auto other_session = nvhttp::pairing::session_authorization("second");
+  ASSERT_FALSE(session.expired());
+  ASSERT_FALSE(other_session.expired());
+  // A directory at the temp-file path makes every save fail after the existing
+  // state file was read: exactly the write-failure branch of unpair_client.
+  std::filesystem::create_directories(directory / "state.json.tmp");
+  EXPECT_EQ(nvhttp::unpair_client("first"), -1);
+  EXPECT_TRUE(nvhttp::is_client_enabled("first"));
+  EXPECT_FALSE(session.expired());
+  EXPECT_EQ(nvhttp::pairing::verify_client_certificate(certificate.get(), false), nullptr);
+  EXPECT_FALSE(other_session.expired());
+  EXPECT_EQ(nvhttp::get_all_clients().size(), 2U);
+  // The original state file is untouched and still holds both clients.
+  {
+    std::ifstream file(config::nvhttp.file_state);
+    const auto state = nlohmann::json::parse(file);
+    EXPECT_EQ(state.at("root").at("named_devices").size(), 2U);
+  }
+  // An unknown client still reports "not found" and changes nothing.
+  EXPECT_EQ(nvhttp::unpair_client("unknown"), 0);
+  EXPECT_TRUE(nvhttp::is_client_enabled("first"));
+  EXPECT_FALSE(session.expired());
+  EXPECT_EQ(nvhttp::get_all_clients().size(), 2U);
+}
+
+TEST_F(PairingPolicy, UnpairPreservesOtherSessionsUntilThoseClientsAreAlsoRemoved) {
+  const auto first_session = nvhttp::pairing::session_authorization("first");
+  const auto second_session = nvhttp::pairing::session_authorization("second");
+  ASSERT_FALSE(first_session.expired());
+  ASSERT_FALSE(second_session.expired());
+
+  ASSERT_EQ(nvhttp::unpair_client("first"), 1);
+  EXPECT_TRUE(first_session.expired());
+  EXPECT_FALSE(second_session.expired());
+
+  nvhttp::erase_all_clients();
+  EXPECT_TRUE(second_session.expired());
+}
+
+TEST_F(PairingPolicy, CorruptStateDuringUnpairExpiresEveryClearedSession) {
+  const auto other_session = nvhttp::pairing::session_authorization("second");
+  ASSERT_FALSE(other_session.expired());
+
+  std::ofstream(config::nvhttp.file_state) << "{";
+  ASSERT_EQ(nvhttp::unpair_client("first"), 1);
+  EXPECT_TRUE(other_session.expired());
+  EXPECT_TRUE(nvhttp::get_all_clients().empty());
+}
+
+TEST_F(PairingPolicy, MissingStateExpiresSessionsWithoutRecreatingTheFile) {
+  const auto session = nvhttp::pairing::session_authorization("first");
+  ASSERT_FALSE(session.expired());
+
+  ASSERT_TRUE(std::filesystem::remove(config::nvhttp.file_state));
+  nvhttp::pairing::load_state();
+  EXPECT_TRUE(session.expired());
+  EXPECT_TRUE(nvhttp::get_all_clients().empty());
+  EXPECT_FALSE(std::filesystem::exists(config::nvhttp.file_state));
+}
+
+TEST_F(PairingPolicy, ReloadExpiresRemovedAndDisabledClients) {
+  const auto first_session = nvhttp::pairing::session_authorization("first");
+  const auto second_session = nvhttp::pairing::session_authorization("second");
+  ASSERT_FALSE(first_session.expired());
+  ASSERT_FALSE(second_session.expired());
+
+  auto state = nlohmann::json::parse(std::ifstream(config::nvhttp.file_state));
+  auto &devices = state.at("root").at("named_devices");
+  devices.erase(devices.begin());
+  devices.at(0)["enabled"] = false;
+  std::ofstream(config::nvhttp.file_state) << state;
+  nvhttp::pairing::load_state();
+  EXPECT_TRUE(first_session.expired());
+  EXPECT_TRUE(second_session.expired());
+  EXPECT_TRUE(nvhttp::pairing::session_authorization("second").expired());
+}
+
+TEST_F(PairingPolicy, ReloadExpiresReplacedCertificatesAndKeepsEquivalentOnes) {
+  const auto old_cert = crypto::x509(first.x509);
+  const auto old_session = nvhttp::pairing::session_authorization(old_cert.get());
+  const auto unaffected_session = nvhttp::pairing::session_authorization("second");
+  ASSERT_FALSE(old_session.expired());
+  ASSERT_FALSE(unaffected_session.expired());
+
+  auto state = nlohmann::json::parse(std::ifstream(config::nvhttp.file_state));
+  auto &devices = state.at("root").at("named_devices");
+  const auto replacement = crypto::gen_creds("policy-replacement", 2048);
+  devices.at(0)["cert"] = replacement.x509;
+  devices.at(1)["cert"] = second.x509 + "\n";
+  std::ofstream(config::nvhttp.file_state) << state;
+  nvhttp::pairing::load_state();
+
+  EXPECT_TRUE(old_session.expired());
+  EXPECT_TRUE(nvhttp::pairing::session_authorization(old_cert.get()).expired());
+  EXPECT_FALSE(unaffected_session.expired());
+  const auto new_cert = crypto::x509(replacement.x509);
+  EXPECT_FALSE(nvhttp::pairing::session_authorization(new_cert.get()).expired());
 }
 
 TEST_F(PairingPolicy, DisablingRevokesAnAlreadyEstablishedTlsConnection) {
@@ -141,4 +252,75 @@ TEST_F(PairingPolicy, DisablingRevokesAnAlreadyEstablishedTlsConnection) {
   ASSERT_EQ(request(), 200U);
   ASSERT_TRUE(nvhttp::set_client_enabled("first", false));
   EXPECT_EQ(request(), 401U);
+}
+
+TEST_F(PairingPolicy, ClientFamilyEvidencePersistsWithoutChangingPairing) {
+  client_family::observation_t observation;
+  observation.now = 1762243200;
+  client_family::add_header(observation, "User-Agent", "MoonlightEnhanced/1.3.9 CFNetwork/1498.1.5 Darwin/23.5.0");
+
+  const auto record = nvhttp::observe_client_family("first", observation);
+  EXPECT_EQ(record.family, client_family::family_e::moonlight_macos_enhanced);
+  EXPECT_EQ(record.version, "1.3.9");
+  EXPECT_EQ(record.os, "macos");
+  EXPECT_EQ(record.last_seen, observation.now);
+
+  const auto find_client = [](const nlohmann::json &clients, const std::string &uuid) {
+    for (const auto &client : clients) {
+      if (client.value("uuid", std::string {}) == uuid) {
+        return client;
+      }
+    }
+    return nlohmann::json {};
+  };
+
+  const auto listed = find_client(nvhttp::get_all_clients(), "first");
+  ASSERT_FALSE(listed.is_null());
+  EXPECT_EQ(listed.at("family"), "moonlight-macos-enhanced");
+  EXPECT_EQ(listed.at("official"), true);
+  EXPECT_EQ(listed.at("version"), "1.3.9");
+  EXPECT_EQ(listed.at("os"), "macos");
+  EXPECT_EQ(listed.at("last_seen"), observation.now);
+  EXPECT_TRUE(listed.at("family_source").get<std::string>().starts_with("moonlight-macos-enhanced-user-agent:"));
+  EXPECT_EQ(listed.at("name"), "Same display name");
+
+  {
+    std::ifstream file { config::nvhttp.file_state };
+    const auto state = nlohmann::json::parse(file);
+    const auto persisted = find_client(state.at("root").at("named_devices"), "first");
+    ASSERT_FALSE(persisted.is_null());
+    EXPECT_EQ(persisted.at("family"), "moonlight-macos-enhanced");
+    EXPECT_EQ(persisted.at("family_version"), "1.3.9");
+    EXPECT_EQ(persisted.at("family_os"), "macos");
+    EXPECT_EQ(persisted.at("family_last_seen"), std::to_string(observation.now));
+  }
+
+  nvhttp::pairing::load_state();
+  const auto reloaded = find_client(nvhttp::get_all_clients(), "first");
+  ASSERT_FALSE(reloaded.is_null());
+  EXPECT_EQ(reloaded.at("family"), "moonlight-macos-enhanced");
+  EXPECT_EQ(reloaded.at("version"), "1.3.9");
+  EXPECT_EQ(reloaded.at("last_seen"), observation.now);
+  EXPECT_TRUE(nvhttp::is_client_enabled("first"));
+}
+
+TEST_F(PairingPolicy, PairedClientIsFoundByUuidWithItsNameAndFamily) {
+  client_family::observation_t observation;
+  observation.now = 1762243200;
+  client_family::add_header(observation, "User-Agent", "MoonlightEnhanced/1.3.9 CFNetwork/1498.1.5 Darwin/23.5.0");
+  nvhttp::observe_client_family("second", observation);
+
+  const auto found = nvhttp::find_paired_client("second");
+  ASSERT_TRUE(found.has_value());
+  EXPECT_EQ(found->name, "Same display name");
+  EXPECT_EQ(found->family.family, client_family::family_e::moonlight_macos_enhanced);
+  EXPECT_EQ(found->family.os, "macos");
+
+  // The name a session reports follows the paired entry, including a rename.
+  EXPECT_EQ(client_family::session_client_name("unknown", found->name), "Same display name");
+  ASSERT_TRUE(nvhttp::rename_client("second", "Living room Mac"));
+  EXPECT_EQ(client_family::session_client_name("unknown", nvhttp::find_paired_client("second")->name), "Living room Mac");
+
+  EXPECT_FALSE(nvhttp::find_paired_client("not-paired").has_value());
+  EXPECT_FALSE(nvhttp::find_paired_client("").has_value());
 }

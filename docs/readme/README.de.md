@@ -1,47 +1,123 @@
-# Foundation Sunshine
-
-[简体中文](../../README.md) · [English](README.en.md) · Deutsch · [Français](README.fr.md) · [日本語](README.ja.md)
+<p align="center"><picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../../assets/readme/show-dark.en.webp">
+  <img src="../../assets/readme/show.en.webp" alt="Foundation Sunshine im Überblick: Serifen-Überschrift, schräg gestelltes Control Panel und Smartphone sowie Widgets für HDR, Bildrate, Host-Latenz, DualSense-Haptikverstärkung und Smartphone-Verwaltung, alle mit weißem Sticker-Rand.">
+</picture></p>
 
 <div align="center">
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="../../assets/readme/hero-dark.png">
-  <img src="../../assets/readme/hero.png" width="800" alt="Foundation Sunshine — HDR Game-Streaming-Host für Windows mit virtuellen Displays, ein Sunshine-Fork für Moonlight">
-</picture>
+<p align="center"><a href="https://github.com/AlkaidLab/foundation-sunshine/releases/latest"><picture><source media="(prefers-color-scheme: dark) and (max-width: 600px)" srcset="../../assets/readme/p1-dark.de.webp"><source media="(max-width: 600px)" srcset="../../assets/readme/p1.de.webp"><source media="(prefers-color-scheme: dark)" srcset="../../assets/readme/d1-dark.de.webp"><img src="../../assets/readme/d1.de.webp" alt="Host herunterladen" height="56"></picture></a>&nbsp;&nbsp;<a href="#clients-moonlight"><picture><source media="(prefers-color-scheme: dark) and (max-width: 600px)" srcset="../../assets/readme/p2-dark.de.webp"><source media="(max-width: 600px)" srcset="../../assets/readme/p2.de.webp"><source media="(prefers-color-scheme: dark)" srcset="../../assets/readme/d2-dark.de.webp"><img src="../../assets/readme/d2.de.webp" alt="Client herunterladen" height="56"></picture></a>&nbsp;&nbsp;<a href="#schnellstart"><picture><source media="(prefers-color-scheme: dark) and (max-width: 600px)" srcset="../../assets/readme/p3-dark.de.webp"><source media="(max-width: 600px)" srcset="../../assets/readme/p3.de.webp"><source media="(prefers-color-scheme: dark)" srcset="../../assets/readme/d3-dark.de.webp"><img src="../../assets/readme/d3.de.webp" alt="Installieren &amp; verbinden" height="56"></picture></a></p>
 
 [![Build](https://img.shields.io/github/actions/workflow/status/AlkaidLab/foundation-sunshine/main.yml?branch=master&label=Build)](https://github.com/AlkaidLab/foundation-sunshine/actions/workflows/main.yml) [![Latest release](https://img.shields.io/github/v/release/AlkaidLab/foundation-sunshine?include_prereleases&sort=date&label=Latest)](https://github.com/AlkaidLab/foundation-sunshine/releases) [![Downloads](https://img.shields.io/github/downloads/AlkaidLab/foundation-sunshine/total?label=Downloads)](https://github.com/AlkaidLab/foundation-sunshine/releases) [![GitHub Stars](https://img.shields.io/github/stars/AlkaidLab/foundation-sunshine?style=flat&label=Stars)](https://github.com/AlkaidLab/foundation-sunshine) [![License](https://img.shields.io/badge/License-GPL--3.0-blue)](https://github.com/AlkaidLab/foundation-sunshine/blob/master/LICENSE)
 
-[Website](https://www.alkaidlab.com/) · [Website (China)](https://www.alkaidlab.cn/) · [QQ-Community (Chinesisch)](https://qm.qq.com/cgi-bin/qm/qr?k=5qnkzSaLIrIaU4FvumftZH_6Hg7fUuLD&jump_from=webapi) · [Problem melden](https://github.com/AlkaidLab/foundation-sunshine/issues)
+[简体中文](../../README.md) · [English](README.en.md) · Deutsch · [Français](README.fr.md) · [日本語](README.ja.md)
+
+[Website](https://www.alkaidlab.com/) · [Website (China)](https://www.alkaidlab.cn/) · [QQ-Community (Chinesisch)](https://qm.qq.com/q/vIVhpjDMic) · [Problem melden](https://github.com/AlkaidLab/foundation-sunshine/issues)
 
 </div>
 
-Foundation Sunshine ist ein kostenloses, quelloffenes Remote- und Game-Streaming-Host-Programm für Windows und ein erweiterter Fork von [Sunshine](https://github.com/LizardByte/Sunshine). Mit einem Moonlight-Client lassen sich Windows-Desktop, Anwendungen und PC-Spiele von Smartphone, Tablet, Fernseher, Mac oder einem zweiten PC aus nutzen.
+Foundation Sunshine ist ein kostenloses, quelloffenes Remote- und Game-Streaming-Host-Programm für Windows und ein erweiterter Fork von [Sunshine](https://github.com/SunshineStream/Sunshine). Mit einem Moonlight-Client lassen sich Windows-Desktop, Anwendungen und PC-Spiele von Smartphone, Tablet, Fernseher, Mac oder einem zweiten PC aus nutzen.
 
 Von dynamischem HDR und Bildschirmkalibrierung bis zu latenzarmer Aufnahme und Hardware-Encoding hält Foundation Bild und Eingabe nah am lokalen Erlebnis. Raumklang und Mikrofon-Weiterleitung, natives DualSense-Feedback, Zwischenablage und Dateifreigaben laufen parallel zur Sitzung; eine eigenständige Desktop-GUI bündelt Einstellungen, Gerätekomponenten und Spielebibliotheken an einem Ort.
 
-**[Host (Sunshine) herunterladen](https://github.com/AlkaidLab/foundation-sunshine/releases/latest)** · **[Client (Moonlight) herunterladen](#clients-moonlight)** · **[Installation und erste Verbindung](#schnellstart)**
+<div align="center">
+
+<p align="center"><picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../../assets/readme/hero-band-dark.en.png">
+  <img src="../../assets/readme/hero.en.png" width="560" alt="Foundation Sunshine — HDR Game-Streaming-Host für Windows mit virtuellen Displays, ein Sunshine-Fork für Moonlight">
+</picture></p>
+
+</div>
 
 [Funktionen](#funktionen) · [Dokumentation (Englisch)](../en/README.md) · [FAQ (Englisch)](../en/faq.md) · [Entwicklung (Englisch)](../en/development.md) · [Mitwirken](../contributing.en.md)
 - [Upgrade (Englisch)](../en/upgrading.md): reguläre und Test-Releases, Konfiguration sichern und ein Update prüfen.
 
-## Funktionen
+## <picture><source media="(prefers-color-scheme: dark)" srcset="../../assets/readme/h-shots-dark.webp"><img src="../../assets/readme/h-shots.webp" height="50" alt=""></picture>&nbsp;Screenshots
 
-- **Bild und Displays:** Szenenadaptives HDR, HDR10+ / HDR Vivid und Dolby-Vision-Erweiterungen mit Helligkeitskalibrierung. [ZakoDisplay](https://github.com/qiin2333/zako-vdd) bietet HDR-Virtual-Displays und mehrere Bildschirm-Layouts ohne physischen Monitor.
-- **Aufnahme und Encoding:** NVIDIA NVENC, AMD AMF und Intel Quick Sync mit Optimierungen für niedrigere Latenz und flüssigere Sitzungen; Zako Direct greift direkt auf die Frames des virtuellen Displays zu.
-- **Audio und Mikrofon-Weiterleitung:** Bis zu 7.1.4 Raumklang, PCM / AC3 / E-AC3, Mikrofon-Weiterleitung, durchgehendes Audio bei Stille und Kompensation von Paketverlusten.
-- **Eigenständige Desktop-GUI:** Spielebibliotheken, Displays, Gerätekomponenten, Laufzeitstatus und Updates verwalten, inklusive Log-Diagnose und optionaler KI-Unterstützung.
-- **Eingabe und Controller:** Präzisions-Touchpads, Stift-Eingabe und Client-Cursor; nach der Installation der DualSense-Komponente im Gerätezentrum stehen adaptive Trigger und Haptik unterstützter Spiele auch aus der Ferne zur Verfügung.
-- **Integration und Sitzungssteuerung:** Zwischenablage in beide Richtungen, geteilte Ordner, USB-Weiterleitung, Anpassungen während der Sitzung, adaptive Bitrate, Host-Befehle und Sitzungssteuerung.
+<table>
+<tr>
+<td width="50%" align="center" valign="top">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../../assets/readme/panel-library-dark.webp">
+  <img src="../../assets/readme/panel-library.webp" alt="Desktop-GUI: Spielebibliothek">
+</picture><br>
+<sub>Desktop-GUI · Spielebibliothek</sub>
+</td>
+<td width="50%" align="center" valign="top">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../../assets/readme/panel-appearance-dark.webp">
+  <img src="../../assets/readme/panel-appearance.webp" alt="Desktop-GUI: Personalisierung">
+</picture><br>
+<sub>Desktop-GUI · Personalisierung</sub>
+</td>
+</tr>
+<tr>
+<td width="50%" align="center" valign="top">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../../assets/readme/web-encoders-dark.webp">
+  <img src="../../assets/readme/web-encoders.webp" alt="Webinterface: Encoding und Bitrate">
+</picture><br>
+<sub>Webinterface · Einstellungen</sub>
+</td>
+<td width="50%" align="center" valign="top">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../../assets/readme/web-home-dark.webp">
+  <img src="../../assets/readme/web-home.webp" alt="Webinterface: Übersicht">
+</picture><br>
+<sub>Webinterface · Übersicht</sub>
+</td>
+</tr>
+<tr>
+<td width="50%" align="center" valign="top">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../../assets/readme/panel-guide-dark.webp">
+  <img src="../../assets/readme/panel-guide.webp" alt="Desktop-Bedienfeld: Ersteinrichtung">
+</picture><br>
+<sub>Desktop-Bedienfeld · Ersteinrichtung</sub>
+</td>
+<td width="50%" align="center" valign="top">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../../assets/readme/web-clients-dark.webp">
+  <img src="../../assets/readme/web-clients.webp" alt="Web-Verwaltung: Clients und Kopplung">
+</picture><br>
+<sub>Web-Verwaltung · Clients und Kopplung</sub>
+</td>
+</tr>
+</table>
+
+<p align="center"><a href="SCREENSHOTS.en.md">Weitere Screenshots (Englisch) →</a></p>
+
+## <picture><source media="(prefers-color-scheme: dark)" srcset="../../assets/readme/h-highlights-dark.webp"><img src="../../assets/readme/h-highlights.webp" height="50" alt=""></picture>&nbsp;Funktionen
+
+<p align="center"><a href="../en/features.md#hdr-and-color"><picture><source media="(prefers-color-scheme: dark)" srcset="../../assets/readme/strip-1-dark.de.webp"><img src="../../assets/readme/strip-1.de.webp" width="380" alt="Bild und Displays: Dynamisches HDR, virtuelle Displays"></picture></a>&nbsp;
+<a href="../en/features.md#capture-encoding-and-performance"><picture><source media="(prefers-color-scheme: dark)" srcset="../../assets/readme/strip-2-dark.de.webp"><img src="../../assets/readme/strip-2.de.webp" width="380" alt="Aufnahme und Encoding: Niedrige Latenz, Hardware-Encoding"></picture></a><br>
+<a href="../en/features.md#audio-and-microphone-forwarding"><picture><source media="(prefers-color-scheme: dark)" srcset="../../assets/readme/strip-3-dark.de.webp"><img src="../../assets/readme/strip-3.de.webp" width="380" alt="Audio und Mikrofon: Raumklang und Mikrofon-Weiterleitung"></picture></a>&nbsp;
+<a href="../en/features.md#desktop-control-panel"><picture><source media="(prefers-color-scheme: dark)" srcset="../../assets/readme/strip-4-dark.de.webp"><img src="../../assets/readme/strip-4.de.webp" width="380" alt="Desktop-GUI: Spiele, Displays, Komponenten an einem Ort"></picture></a><br>
+<a href="../en/features.md#dualsense-and-virtual-controllers"><picture><source media="(prefers-color-scheme: dark)" srcset="../../assets/readme/strip-5-dark.de.webp"><img src="../../assets/readme/strip-5.de.webp" width="380" alt="Eingabe und Controller: Touchpad, Stift, natives DualSense"></picture></a>&nbsp;
+<a href="../en/features.md"><picture><source media="(prefers-color-scheme: dark)" srcset="../../assets/readme/strip-6-dark.de.webp"><img src="../../assets/readme/strip-6.de.webp" width="380" alt="Integration: Zwischenablage, Ordner, Sitzungssteuerung"></picture></a></p>
+
+- **Latenzarme Hardware-Maus:** Präzise Bewegungen, schnelle Drehungen und Zielen fühlen sich näher am lokalen Spiel an – für Remote-Spieleingaben gebaut. Der Mausmodus lässt sich pro Spiel wählen.
+- **HDR in allen Formaten:** Szenenadaptives HDR analysiert die Bildhelligkeit frameweise; HDR10+, HDR Vivid und Dolby Vision (Profil 8.1 / 8.4) werden durchgehend unterstützt und auf die echte Helligkeit jedes Bildschirms kalibriert, und RTX HDR kann SDR-Spiele in HDR-Ausgabe umwandeln. [ZakoDisplay](https://github.com/qiin2333/zako-vdd) bietet HDR-Virtual-Displays und mehrere Layouts ohne physischen Monitor.
+- **Natives DualSense-Erlebnis:** Ein nativer PS5-Controller am PC – adaptive Trigger, Haptik, Bewegungssteuerung, Touchpad und Beleuchtung funktionieren vollständig, mit Tuning-Profilen pro Spiel und Gerät für ein komplettes Controller-Erlebnis.
+- **USB-Streaming vom iPad:** Erkennen, Pairing und Streaming über ein USB-Kabel – ganz ohne WLAN. USB-Geräte-Weiterleitung und Mikrofon-Rückkanal werden unterstützt, ideal wenn Verbindungsstabilität zählt.
+- **Komplette Tastatur-, Touch- und Stift-Eingabe:** Tastatur, Maus, Multi-Touch, Präzisions-Touchpad, Stift und hochauflösendes Scrollen funktionieren vollständig, sodass Büroarbeit wie Dokumente und Tabellen sich lokal anfühlt.
+- **Remote-Gaming ohne Monitor:** Der PC ist auch ohne angeschlossenen physischen Monitor nutzbar – HDR-Virtual-Displays, eigene Auflösung und Bildwiederholrate, Ein-Klick-Abschalten der Bildschirme während des Streamings und automatische Wiederherstellung danach.
+- **Voller Raumklang und Mikrofon:** Bis zu 7.1.4 Kanäle mit PCM / AC3 / E-AC3, MAT-Raumklang (experimentell), durchgehendes Audio bei Stille und Paketverlust-Kompensation. Der Mikrofon-Rückkanal hält Sprachchat und Anrufe über die Sitzung am Laufen.
+- **Intelligentere Verbindungen:** Automatische Netzwerkprüfungen helfen zu erklären, warum eine Internetverbindung scheitert. Adaptive Bitrate und automatisches FEC passen sich laufend an, und die Bildqualität lässt sich auch mitten in der Sitzung ändern – weniger Ruckler und Unterbrechungen.
+- **Mehrere Clients gleichzeitig:** Mehrere Geräte können denselben PC gleichzeitig streamen, jedes mit eigenen Display- und Qualitätseinstellungen, damit Familie und Freunde sich einen Host teilen (ein gemeinsamer Windows-Desktop).
+- **Die komplette Aufnahme- und Encoding-Palette:** NVIDIA NVENC, AMD AMF und Intel Quick Sync; Zako Direct nimmt die Frames des virtuellen Displays direkt vom GPU. NVIDIA-Verbesserungen (RTX HDR, DLSS NR) sowie experimentelle PyroWave- und AMD-VPE-Pfade kommen laufend dazu.
+ - **Office und Spiele vollständig:** Ein Startbild zeigt Spielname und Fortschritt beim Start; Away Mode schaltet den Bildschirm ab und weckt sofort, während der normale Schlafmodus ein Aufweckereignis wie Wake-on-LAN braucht, mit Remote-Befehlen und Sitzungssteuerung; Zwei-Wege-Zwischenablage, Datei- und Ordnerfreigabe und USB-Weiterleitung decken das Remote-Office ab; die Desktop-GUI verwaltet Spielebibliothek, Displays, Komponenten und Updates an einem Ort, inklusive Log-Diagnose und optionaler KI-Unterstützung.
 
 Voraussetzungen und Aktivierung: [Features and setup (Englisch)](../en/features.md) — außerdem gibt es viele kleine Details zu entdecken.
 
-## Downloads
+## <picture><source media="(prefers-color-scheme: dark)" srcset="../../assets/readme/h-download-dark.webp"><img src="../../assets/readme/h-download.webp" height="50" alt=""></picture>&nbsp;Downloads
 
 Alternativ lassen sich Downloads auf der [Website](https://www.alkaidlab.com/) oder der [China-Website](https://www.alkaidlab.cn/) nach Gerät suchen. Auf beiden Geräten wird je eine Anwendung installiert: **Foundation Sunshine auf dem PC, der gesteuert werden soll, und ein Moonlight-Client auf dem Gerät, von dem aus gesteuert wird.**
 
 ### Host (Sunshine)
 
 **Auf dem Windows-PC installieren, der gesteuert werden soll.**
+
+<p align="center"><a href="https://github.com/AlkaidLab/foundation-sunshine/releases/latest"><picture><source media="(prefers-color-scheme: dark)" srcset="../../assets/readme/dl-host-dark.en.webp"><img src="../../assets/readme/dl-host.en.webp" height="56" alt="Host herunterladen: Windows-Installer (Sunshine)"></picture></a></p>
 
 Wenn Foundation Sunshine hilft, gerne einen [⭐ Star](https://github.com/AlkaidLab/foundation-sunshine) vergeben.
 
@@ -55,26 +131,60 @@ Erforderlich sind Windows 10 22H2 oder neuer sowie eine AMD-, Intel- oder NVIDIA
 
 **Empfohlen werden die unten genannten Clients.** HDR-, Display-, Audio- und Eingabe-Erweiterungen von Foundation benötigen Unterstützung im Client; andere Clients können Funktionen verpassen oder Kompatibilitätsprobleme verursachen. Diese Clients werden von AlkaidLab-Mitgliedern gepflegt.
 
-- **Windows / Linux:** [Moonlight V+ for PC](https://github.com/qiin2333/moonlight-qt/releases)
-- **macOS:** [Moonlight macOS Enhanced](https://github.com/skyhua0224/moonlight-macos-enhanced/releases) · [Moonlight V+ for PC](https://github.com/qiin2333/moonlight-qt/releases)
-- **Android / Android TV:** [Moonlight V+](https://github.com/qiin2333/moonlight-vplus/releases/latest)
-- **HarmonyOS:** [Moonlight V+ (AppGallery)](https://appgallery.huawei.com/app/detail?id=com.alkaidlab.sdream)
+<p align="center"><a href="https://github.com/qiin2333/moonlight-qt/releases"><picture><source media="(prefers-color-scheme: dark)" srcset="../../assets/readme/dl-win-dark.en.webp"><img src="../../assets/readme/dl-win.en.webp" height="56" alt="Windows / Linux: Moonlight V+ for PC"></picture></a>&nbsp;&nbsp;<a href="https://github.com/skyhua0224/moonlight-macos-enhanced/releases"><picture><source media="(prefers-color-scheme: dark)" srcset="../../assets/readme/dl-mac-dark.en.webp"><img src="../../assets/readme/dl-mac.en.webp" height="56" alt="macOS: Moonlight macOS Enhanced"></picture></a><br><a href="https://github.com/qiin2333/moonlight-vplus/releases/latest"><picture><source media="(prefers-color-scheme: dark)" srcset="../../assets/readme/dl-android-dark.en.webp"><img src="../../assets/readme/dl-android.en.webp" height="56" alt="Android / Android TV: Moonlight V+"></picture></a>&nbsp;&nbsp;<a href="https://appgallery.huawei.com/app/detail?id=com.alkaidlab.sdream"><picture><source media="(prefers-color-scheme: dark)" srcset="../../assets/readme/dl-harmony-dark.en.webp"><img src="../../assets/readme/dl-harmony.en.webp" height="56" alt="HarmonyOS: Moonlight V+"></picture></a></p>
+
+Unter macOS lässt sich auch [Moonlight V+ for PC](https://github.com/qiin2333/moonlight-qt/releases) verwenden.
 
 #### Partner-Clients
 
-- **VoidLink · iOS / iPadOS:** [Info](https://github.com/The-Fried-Fish/VoidLink-previously-moonlight-zwm#readme) · [App Store (China, Südkorea, Vietnam)](https://apps.apple.com/app/voidlink/id6747717070) · [App Store (andere Regionen)](https://apps.apple.com/app/voidlink-extreme/id6755103808) (kostenpflichtige Store-Verteilung)
-- **VoidLink TestFlight Beta · Apple TV:** [TestFlight beitreten](https://testflight.apple.com/join/k7gs61mZ)
+- **VoidLink · iOS / iPadOS / Apple TV (empfohlen):** [Info](https://github.com/The-Fried-Fish/VoidLink-previously-moonlight-zwm#readme) · [App Store (China)](https://apps.apple.com/cn/app/voidlink/id6747717070) · [App Store (USA)](https://apps.apple.com/us/app/voidlink-extreme/id6755103808) (kostenpflichtige Store-Verteilung)
 - **Crown Edition · Android:** [Download](https://github.com/WACrown/moonlight-android/releases) · [Info](https://github.com/WACrown/moonlight-android#readme)
 - **Baozi Edition · HarmonyOS:** [Projekt und Downloads](https://gitee.com/smdsbz/moonlight-ohos)
 
-## Schnellstart
+#### Partner-Tools
+
+- **Natpierce (Jiaoyuelian):** [Netzwerk-Tunneling-Tool](https://docs.qq.com/aio/DRFVhWERDaFhKd1ZE)
+
+## <picture><source media="(prefers-color-scheme: dark)" srcset="../../assets/readme/h-start-dark.webp"><img src="../../assets/readme/h-start.webp" height="50" alt=""></picture>&nbsp;Schnellstart
 
 1. **Host installieren:** Installer aus dem Release herunterladen und ausführen; benötigte Komponenten anhaken, **Zako Display Driver** für virtuelle Displays behalten. Danach im Desktop-Panel dem Assistenten für Sprache, GPU und Display folgen. Ohne physischen Monitor zuerst den Treiber für virtuelle Displays prüfen und die Foundation-Anzeige wählen.
+
+   <picture>
+     <source media="(prefers-color-scheme: dark)" srcset="../../assets/readme/step-installer-dark.webp">
+     <img src="../../assets/readme/step-installer.webp" width="560" alt="Installer: Komponenten auswählen">
+   </picture>
+
+   <picture>
+     <source media="(prefers-color-scheme: dark)" srcset="../../assets/readme/step-wizard-language-dark.webp">
+     <img src="../../assets/readme/step-wizard-language.webp" width="560" alt="Einrichtungsassistent: Sprache">
+   </picture>
+
+   <picture>
+     <source media="(prefers-color-scheme: dark)" srcset="../../assets/readme/step-wizard-display-dark.webp">
+     <img src="../../assets/readme/step-wizard-display.webp" width="560" alt="Einrichtungsassistent: GPU und Display">
+   </picture>
+
+   <picture>
+     <source media="(prefers-color-scheme: dark)" srcset="../../assets/readme/step-account-dark.webp">
+     <img src="../../assets/readme/step-account.webp" width="560" alt="Einrichtungsassistent: WebUI-Konto">
+   </picture>
+
 2. **Client installieren:** Den passenden Moonlight-Client für das Gerät installieren; Details stehen in der englischen Anleitung.
 3. **PC hinzufügen und koppeln:** Den PC im Client auswählen; erscheint er nicht, die IPv4-Adresse per `ipconfig` ermitteln und manuell eintragen. Die PIN des Clients im Sunshine-Webinterface unter **PIN** eingeben.
+
+   <picture>
+     <source media="(prefers-color-scheme: dark)" srcset="../../assets/readme/web-pin-dark.webp">
+     <img src="../../assets/readme/web-pin.webp" width="560" alt="Webinterface: PIN-Kopplung">
+   </picture>
+
 4. **Erste Bildqualität:** 1080p, 60 FPS, 20 Mbps (bei instabilem Netz 10 Mbps), Codec automatisch, HDR zunächst aus, Audio Stereo / Opus.
 5. **Zuerst den Desktop testen:** Maus, Fenster und Ton prüfen, bevor HDR, Auflösung oder virtuelle Displays angepasst werden.
 6. **Optional Spiele hinzufügen:** Steam/Epic/GOG-Scan in der Desktop-GUI nutzen oder Anwendungen manuell hinzufügen.
+
+   <picture>
+     <source media="(prefers-color-scheme: dark)" srcset="../../assets/readme/step-scan-dark.webp">
+     <img src="../../assets/readme/step-scan.webp" width="560" alt="Desktop-GUI: Scan-Ergebnisse">
+   </picture>
 
 **Erste Videoeinstellungen:**
 
@@ -87,14 +197,14 @@ Erforderlich sind Windows 10 22H2 oder neuer sowie eine AMD-, Intel- oder NVIDIA
 | HDR | Zunächst aus | Standard ist SDR; HDR erst nach erfolgreichem Test aktivieren |
 | Audio | Stereo / Opus | Zuerst Ton prüfen, dann Raumklang oder andere Formate |
 
-## Dokumentation und Support
+## <picture><source media="(prefers-color-scheme: dark)" srcset="../../assets/readme/h-help-dark.webp"><img src="../../assets/readme/h-help.webp" height="50" alt=""></picture>&nbsp;Dokumentation und Support
 
 - [Dokumentation (Englisch)](../en/README.md): Installation, Funktionen, FAQ und Entwicklung nach Aufgabe sortiert.
 - [FAQ (Englisch)](../en/faq.md): Ruckeln, Verbindungs- und Audioprobleme.
-- [Website](https://www.alkaidlab.com/) · [Website (China)](https://www.alkaidlab.cn/) · [QQ-Community (Chinesisch)](https://qm.qq.com/cgi-bin/qm/qr?k=5qnkzSaLIrIaU4FvumftZH_6Hg7fUuLD&jump_from=webapi).
+- [Website](https://www.alkaidlab.com/) · [Website (China)](https://www.alkaidlab.cn/) · [QQ-Community (Chinesisch)](https://qm.qq.com/q/vIVhpjDMic).
 - [Probleme melden](https://github.com/AlkaidLab/foundation-sunshine/issues) · [Diskussionen](https://github.com/AlkaidLab/foundation-sunshine/discussions) · [Mitwirken](../contributing.en.md).
 
-Dank an [LizardByte/Sunshine](https://github.com/LizardByte/Sunshine), [Moonlight](https://moonlight-stream.org/), [ZakoDisplay](https://github.com/qiin2333/zako-vdd) und alle Beitragenden. Lizenz: [GPL-3.0](https://github.com/AlkaidLab/foundation-sunshine/blob/master/LICENSE).
+Dank an [SunshineStream/Sunshine](https://github.com/SunshineStream/Sunshine), [Moonlight](https://moonlight-stream.org/), [ZakoDisplay](https://github.com/qiin2333/zako-vdd) und alle Beitragenden. Lizenz: [GPL-3.0](https://github.com/AlkaidLab/foundation-sunshine/blob/master/LICENSE).
 
 Wenn es gefällt: gerne einen Star lassen. Nicht, dass wir nachsehen würden.
 

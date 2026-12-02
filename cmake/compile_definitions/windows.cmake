@@ -4,12 +4,40 @@ add_compile_definitions(SUNSHINE_PLATFORM="windows")
 
 enable_language(RC)
 
+# Crash-dump symbols (scripts/ci/make-symbols.py). The MinGW toolchain makes no PDB, so a crash report could name only
+# module+offset. -g1 keeps function names and line tables in the build tree (the packages are stripped), and --build-id
+# gives every module a CodeView GUID that survives stripping and signing: the key between a minidump and its symbols.
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    foreach(lang C CXX)
+        string(APPEND CMAKE_${lang}_FLAGS_RELEASE " -g1")
+    endforeach()
+    # On 2026-11-20 the GCC nightly built a 46,583,321-byte installer against the 46,000,000-byte release
+    # budget; the same commit built with Clang produced 43,172,884 bytes. The GCC build is the fallback, so
+    # it builds for size: appending after the -O3 of CMAKE_<LANG>_FLAGS_RELEASE keeps -Os in effect (CMake
+    # documentation, CMAKE_<LANG>_FLAGS_<CONFIG>, source fs-cmake-flags-config-20261121). Clang keeps -O3.
+    sunshine_gcc_release_size_flag(_sunshine_gcc_release_size_flag "${CMAKE_CXX_COMPILER_ID}")
+    if(_sunshine_gcc_release_size_flag)
+        foreach(lang C CXX)
+            string(APPEND CMAKE_${lang}_FLAGS_RELEASE " ${_sunshine_gcc_release_size_flag}")
+        endforeach()
+    endif()
+    foreach(kind EXE SHARED MODULE)
+        string(APPEND CMAKE_${kind}_LINKER_FLAGS " -Wl,--build-id")
+    endforeach()
+endif()
+
+sunshine_gcc_string_constructor_aliases(_sunshine_gcc_string_constructor_aliases "${CMAKE_CXX_COMPILER_ID}")
+foreach(kind EXE SHARED MODULE)
+    foreach(alias IN LISTS _sunshine_gcc_string_constructor_aliases)
+        string(APPEND CMAKE_${kind}_LINKER_FLAGS " ${alias}")
+    endforeach()
+endforeach()
+
 # gcc complains about misleading indentation in some mingw includes
 list(APPEND SUNSHINE_COMPILE_OPTIONS -Wno-misleading-indentation)
 
-# gcc15 complains about non-template type 'coroutine_handle' used as a template in Windows.Foundation.h
-# can remove after https://gcc.gnu.org/bugzilla/show_bug.cgi?id=120495 is available in mingw-w64
-list(APPEND SUNSHINE_COMPILE_OPTIONS -Wno-template-body)
+# gcc15 complains about non-template type 'coroutine_handle' used as a template in Windows.Foundation.h.
+# This is added only for GNU below because Clang diagnoses the option itself as unknown.
 
 # Template-heavy translation units (confighttp.cpp in particular) exceed the
 # 32767-section COFF limit. Without big-obj the assembler silently writes a
@@ -117,6 +145,8 @@ set(AMF_SDK_STAGE "${CMAKE_BINARY_DIR}/amf_include")
 if(NOT EXISTS "${AMF_SDK_SRC}/core/Version.h")
     message(FATAL_ERROR "AMF submodule not initialized. Run: git submodule update --init third-party/AMF")
 endif()
+# Restage headers automatically when the AMF submodule changes SDK versions.
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${AMF_SDK_SRC}/core/Version.h")
 file(MAKE_DIRECTORY "${AMF_SDK_STAGE}/AMF")
 file(COPY "${AMF_SDK_SRC}/core" "${AMF_SDK_SRC}/components"
         DESTINATION "${AMF_SDK_STAGE}/AMF")
@@ -135,6 +165,16 @@ endif()
 
 configure_file("${CMAKE_SOURCE_DIR}/src/platform/windows/windows.rc.in" windows.rc @ONLY)
 
+# windres converts the .rc bytes with the system ANSI code page and ignores -c/--codepage for that
+# conversion, so a non-ASCII version suffix arrived in the VERSIONINFO as the misread characters of
+# the build machine's locale. Rewrite the non-ASCII characters as wide-char escapes (windres parses
+# \xNNNN inside L"..." strings) to keep the compiled resource identical on every build machine.
+find_package(Python3 3.8 REQUIRED COMPONENTS Interpreter)
+execute_process(
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/escape_rc_non_ascii.py"
+        "${PROJECT_BINARY_DIR}/windows.rc"
+        COMMAND_ERROR_IS_FATAL ANY)
+
 if(SUNSHINE_ENABLE_TRAY AND SUNSHINE_ENABLE_LEGACY_TRAY)
     set(SUNSHINE_TRAY 1)
     set(SUNSHINE_GUI_TRAY 0)
@@ -149,17 +189,23 @@ endif()
 set(PLATFORM_TARGET_FILES
         "${CMAKE_SOURCE_DIR}/src/platform/windows/publish.cpp"
         "${CMAKE_SOURCE_DIR}/src/platform/windows/ftime_compat.cpp"
+        "${CMAKE_SOURCE_DIR}/src/platform/windows/system_load_win.cpp"
         "${CMAKE_SOURCE_DIR}/src/platform/windows/misc.h"
         "${CMAKE_SOURCE_DIR}/src/platform/windows/misc.cpp"
+        "${CMAKE_SOURCE_DIR}/src/telemetry/wer_event_win.cpp"
+        "${CMAKE_SOURCE_DIR}/src/platform/windows/gui_agent_supervisor.cpp"
+        "${CMAKE_SOURCE_DIR}/src/platform/windows/text_encoding.cpp"
         "${CMAKE_SOURCE_DIR}/src/platform/windows/win_dark_mode.h"
         "${CMAKE_SOURCE_DIR}/src/platform/windows/win_dark_mode.cpp"
         "${CMAKE_SOURCE_DIR}/src/platform/windows/input.cpp"
-        "${CMAKE_SOURCE_DIR}/src/platform/windows/ds5/ds5_sidecar_client.h"
-        "${CMAKE_SOURCE_DIR}/src/platform/windows/ds5/ds5_sidecar_client.cpp"
+        "${CMAKE_SOURCE_DIR}/src/platform/windows/ds5/ds5_attach_policy.h"
+        "${CMAKE_SOURCE_DIR}/src/platform/windows/ds5/ds5_native_client.h"
+        "${CMAKE_SOURCE_DIR}/src/platform/windows/ds5/ds5_native_client.cpp"
+        "${CMAKE_SOURCE_DIR}/src/platform/windows/ds5/ds5_pad_audio.h"
+        "${CMAKE_SOURCE_DIR}/src/platform/windows/ds5/ds5_pad_audio.cpp"
         "${CMAKE_SOURCE_DIR}/src/touch_keyboard_session.h"
         "${CMAKE_SOURCE_DIR}/src/platform/windows/touch_keyboard_session.cpp"
 
-        "${CMAKE_SOURCE_DIR}/src/platform/windows/virtual_device_host/microphone_client.cpp"
         "${CMAKE_SOURCE_DIR}/src/platform/windows/virtual_mouse.h"
         "${CMAKE_SOURCE_DIR}/src/platform/windows/virtual_mouse.cpp"
         "${CMAKE_SOURCE_DIR}/src/platform/windows/display.h"
@@ -201,7 +247,21 @@ set(PLATFORM_TARGET_FILES
         "${CMAKE_SOURCE_DIR}/src/platform/windows/vulkan_hdr_bridge_session.h"
         "${CMAKE_SOURCE_DIR}/src/platform/windows/vulkan_hdr_bridge_session.cpp"
         "${CMAKE_SOURCE_DIR}/src/platform/windows/audio.cpp"
+        "${CMAKE_SOURCE_DIR}/src/platform/windows/audio_devices.cpp"
         "${CMAKE_SOURCE_DIR}/src/platform/windows/mic_write.cpp"
+        "${CMAKE_SOURCE_DIR}/src/platform/windows/mic_redirect.cpp"
+        "${CMAKE_SOURCE_DIR}/src/platform/windows/virtual_microphone.h"
+        "${CMAKE_SOURCE_DIR}/src/platform/windows/virtual_microphone.cpp"
+        "${CMAKE_SOURCE_DIR}/src/platform/windows/virtual_microphone_selftest.h"
+        "${CMAKE_SOURCE_DIR}/src/platform/windows/virtual_microphone_selftest.cpp"
+        "${CMAKE_SOURCE_DIR}/src/platform/windows/usbip_device_transport.h"
+        "${CMAKE_SOURCE_DIR}/src/platform/windows/usbip_device_transport.cpp"
+        "${CMAKE_SOURCE_DIR}/src/platform/windows/paced_reply_queue.h"
+        "${CMAKE_SOURCE_DIR}/src/platform/windows/unicode_input.h"
+        "${CMAKE_SOURCE_DIR}/src/platform/windows/audio_default_guard.h"
+        "${CMAKE_SOURCE_DIR}/src/platform/windows/audio_default_guard.cpp"
+        "${CMAKE_SOURCE_DIR}/src/platform/windows/capture_endpoint_recorder.h"
+        "${CMAKE_SOURCE_DIR}/src/platform/windows/capture_endpoint_recorder.cpp"
         "${CMAKE_SOURCE_DIR}/src/platform/windows/display_device/color_profile.h"
         "${CMAKE_SOURCE_DIR}/src/platform/windows/display_device/color_profile.cpp"
         "${CMAKE_SOURCE_DIR}/src/platform/windows/display_device/device_hdr_states.cpp"
@@ -210,6 +270,7 @@ set(PLATFORM_TARGET_FILES
         "${CMAKE_SOURCE_DIR}/src/platform/windows/display_device/general_functions.cpp"
         "${CMAKE_SOURCE_DIR}/src/platform/windows/display_device/settings_topology.cpp"
         "${CMAKE_SOURCE_DIR}/src/platform/windows/display_device/settings_topology.h"
+        "${CMAKE_SOURCE_DIR}/src/platform/windows/display_device/settings_restore.cpp"
         "${CMAKE_SOURCE_DIR}/src/platform/windows/display_device/settings.cpp"
         "${CMAKE_SOURCE_DIR}/src/platform/windows/display_device/windows_utils.h"
         "${CMAKE_SOURCE_DIR}/src/platform/windows/display_device/windows_utils.cpp"
@@ -242,13 +303,19 @@ list(PREPEND PLATFORM_LIBRARIES
         nlohmann_json::nlohmann_json
         ntdll
         ole32
+        wevtapi
+        pdh
         PowrProf
         setupapi
+        cfgmgr32
         shlwapi
         synchronization.lib
         userenv
+        uuid
+        wintrust
         ws2_32
         wsock32
+        wlanapi
         wtsapi32
 )
 

@@ -4,6 +4,9 @@
  */
 #include "perf_recorder.h"
 
+#include "measured_bitrate.h"
+#include "src/telemetry/hooks.h"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -67,6 +70,9 @@ namespace perf {
         std::uint64_t encode_failures = 0;
         std::uint64_t packetization_failures = 0;
         std::uint64_t recovery_failures = 0;
+        std::uint64_t pending_frames_replaced = 0;
+        std::uint64_t prefixes_submitted = 0;
+        std::uint64_t frames_dropped_queue_full = 0;
       } pyrowave;
     };
 
@@ -340,6 +346,9 @@ namespace perf {
       item["height"] = session.metadata.height;
       item["fps"] = session.metadata.fps;
       item["bitrate_kbps"] = session.metadata.bitrate_kbps;
+      const auto now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count();
+      item["measured_bitrate_kbps"] = streaming::measured_bitrate_kbps(
+        session.metadata.session_id, now_ms > 0 ? static_cast<std::uint64_t>(now_ms) : 0);
       item["encoder"] = session.metadata.encoder;
       item["capture"] = session.metadata.capture;
       item["uptime_ms"] = std::chrono::duration_cast<std::chrono::milliseconds>((session.active ? now : session.ended_at) - session.started_at).count();
@@ -352,6 +361,9 @@ namespace perf {
         { "encode_failures", session.pyrowave.encode_failures },
         { "packetization_failures", session.pyrowave.packetization_failures },
         { "recovery_failures", session.pyrowave.recovery_failures },
+        { "pending_frames_replaced", session.pyrowave.pending_frames_replaced },
+        { "prefixes_submitted", session.pyrowave.prefixes_submitted },
+        { "frames_dropped_queue_full", session.pyrowave.frames_dropped_queue_full },
       };
       return item;
     }
@@ -459,6 +471,10 @@ namespace perf {
   }
 
   void record_pipeline_sample(std::uint32_t session_id, const pipeline_sample_t &sample, std::chrono::steady_clock::time_point now) {
+    // telemetry's own per-session sums (stream_quality): a null hook until telemetry runs, and never a wait
+    if (sample.encode_ms) telemetry::hooks::encode_ms(session_id, *sample.encode_ms);
+    if (sample.capture_to_convert_ms) telemetry::hooks::capture_ms(session_id, *sample.capture_to_convert_ms);
+    if (sample.convert_ms) telemetry::hooks::sample(session_id, telemetry::hooks::metric_e::convert_ms, *sample.convert_ms);
     std::lock_guard lock { recorder_mutex };
 
     auto it = sessions.find(session_id);
@@ -503,7 +519,18 @@ namespace perf {
     }
   }
 
+  void record_pyrowave_queue_event(std::uint32_t session_id, pyrowave_queue_event_e event) {
+    std::lock_guard lock { recorder_mutex };
+    auto it = sessions.find(session_id);
+    if (it == sessions.end() || !it->second.active) return;
+    it->second.pyrowave.enabled = true;
+    if (event == pyrowave_queue_event_e::replaced_pending) ++it->second.pyrowave.pending_frames_replaced;
+    else if (event == pyrowave_queue_event_e::dropped_full) ++it->second.pyrowave.frames_dropped_queue_full;
+    else if (event == pyrowave_queue_event_e::prefix_submitted) ++it->second.pyrowave.prefixes_submitted;
+  }
+
   void record_capture_frame(std::uint32_t session_id, const std::shared_ptr<capture_source_counter_t> &source, clock_t::time_point now) {
+    telemetry::hooks::count(session_id, telemetry::hooks::counter_e::captured);
     const auto generation = frame_rate_collection_epoch();
     if (!generation) return;
     std::lock_guard lock { recorder_mutex };
@@ -523,6 +550,7 @@ namespace perf {
   }
 
   void record_encode_submission(std::uint32_t session_id, bool repeat) {
+    if (!repeat) telemetry::hooks::count(session_id, telemetry::hooks::counter_e::submitted);
     const auto generation = frame_rate_collection_epoch();
     if (!generation) return;
     std::lock_guard lock { recorder_mutex };
@@ -534,6 +562,7 @@ namespace perf {
   }
 
   void record_encoded_frame(std::uint32_t session_id) {
+    telemetry::hooks::frame_encoded(session_id);
     const auto generation = frame_rate_collection_epoch();
     if (!generation) return;
     std::lock_guard lock { recorder_mutex };
