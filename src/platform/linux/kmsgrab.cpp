@@ -786,6 +786,9 @@ namespace platf {
           }
 
           std::map<std::uint32_t, std::string> crtc_to_connector_name;
+          // 2026-12-02: 只有已连接的输出才算可选显示器。NVIDIA 会给未连接端口保留
+          // 默认 framebuffer，按序号选会命中空帧，导致 KMS 采集全黑。
+          std::map<std::uint32_t, bool> crtc_to_connected;
           {
             // Two numbering schemes meet here, and the target decides which one
             // applies:
@@ -808,10 +811,12 @@ namespace platf {
 
             auto build_map = [&]() {
               crtc_to_connector_name.clear();
+              crtc_to_connected.clear();
               auto conn_type_count = base;
               for (auto &conn : card.monitors(conn_type_count)) {
                 if (conn.crtc_id) {
                   crtc_to_connector_name.emplace(conn.crtc_id, std::string(kms::connector_type_prefix(conn.type)) + '-' + std::to_string(conn.index));
+                  crtc_to_connected.emplace(conn.crtc_id, conn.connected);
                 }
               }
             };
@@ -869,6 +874,11 @@ namespace platf {
               selected = pos != std::end(crtc_to_connector_name) && pos->second == target_connector;
             }
             else {
+              auto conn_it = crtc_to_connected.find(plane->crtc_id);
+              if (conn_it != std::end(crtc_to_connected) && !conn_it->second) {
+                // 未连接的输出不参与显示器序号计数
+                continue;
+              }
               selected = monitor == monitor_index;
             }
 
