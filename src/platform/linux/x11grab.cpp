@@ -325,9 +325,20 @@ namespace platf {
   };
 
   struct shm_img_t: public img_t {
+    // 每个 img 独占一个 X 共享内存段：img 只有在池里空闲时才会被重新写入，
+    // 编码器读它的时候 X 不会碰这一段。
+    std::uint32_t seg = 0;
+    int shm_id = -1;
+
     ~shm_img_t() override {
-      delete[] data;
-      data = nullptr;
+      if (data) {
+        shmdt(data);
+        data = nullptr;
+      }
+      if (shm_id >= 0) {
+        shmctl(shm_id, IPC_RMID, nullptr);
+        shm_id = -1;
+      }
     }
   };
 
@@ -597,11 +608,6 @@ namespace platf {
     x11::xdisplay_t shm_xdisplay;  // Prevent race condition with x11_attr_t::xdisplay
     xcb_connect_t xcb;
     xcb_screen_t *display;
-    std::uint32_t seg;
-
-    shm_id_t shm_id;
-
-    shm_data_t data;
 
     task_pool_util::TaskPool::task_id_t refresh_task_id;
 
@@ -676,7 +682,16 @@ namespace platf {
         return capture_e::reinit;
       }
       else {
-        auto img_cookie = xcb::shm_get_image_unchecked(xcb.get(), display->root, offset_x, offset_y, width, height, ~0, XCB_IMAGE_FORMAT_Z_PIXMAP, seg, 0);
+        if (!pull_free_image_cb(img_out)) {
+          return platf::capture_e::interrupted;
+        }
+
+        auto shm_img = (shm_img_t *) img_out.get();
+        if (!shm_img->seg) {
+          return platf::capture_e::reinit;
+        }
+
+        auto img_cookie = xcb::shm_get_image_unchecked(xcb.get(), display->root, offset_x, offset_y, width, height, ~0, XCB_IMAGE_FORMAT_Z_PIXMAP, shm_img->seg, 0);
         auto frame_timestamp = std::chrono::steady_clock::now();
 
         xcb_img_t img_reply { xcb::shm_get_image_reply(xcb.get(), img_cookie, nullptr) };
@@ -685,11 +700,7 @@ namespace platf {
           return capture_e::reinit;
         }
 
-        if (!pull_free_image_cb(img_out)) {
-          return platf::capture_e::interrupted;
-        }
-
-        std::copy_n((std::uint8_t *) data.data, frame_size(), img_out->data);
+        // img_out->data 在 alloc_img 时已指向它自己的 SHM 段，X 刚写进去，无需拷贝
         img_out->frame_timestamp = frame_timestamp;
 
         if (cursor) {
@@ -707,7 +718,20 @@ namespace platf {
       img->height = height;
       img->pixel_pitch = 4;
       img->row_pitch = img->pixel_pitch * width;
-      img->data = new std::uint8_t[height * img->row_pitch];
+
+      img->seg = xcb::generate_id(xcb.get());
+      img->shm_id = shmget(IPC_PRIVATE, frame_size(), IPC_CREAT | 0777);
+      if (img->shm_id == -1) {
+        BOOST_LOG(error) << "shmget failed for img buffer"sv;
+        img->data = new std::uint8_t[height * img->row_pitch]();
+        return img;
+      }
+      xcb::shm_attach(xcb.get(), img->seg, img->shm_id, false);
+      img->data = (std::uint8_t *) shmat(img->shm_id, nullptr, 0);
+      if ((uintptr_t) img->data == -1) {
+        BOOST_LOG(error) << "shmat failed for img buffer"sv;
+        img->data = new std::uint8_t[height * img->row_pitch]();
+      }
 
       return img;
     }
@@ -737,23 +761,7 @@ namespace platf {
 
       auto iter = xcb::setup_roots_iterator(xcb::get_setup(xcb.get()));
       display = iter.data;
-      seg = xcb::generate_id(xcb.get());
-
-      shm_id.id = shmget(IPC_PRIVATE, frame_size(), IPC_CREAT | 0777);
-      if (shm_id.id == -1) {
-        BOOST_LOG(error) << "shmget failed"sv;
-        return -1;
-      }
-
-      xcb::shm_attach(xcb.get(), seg, shm_id.id, false);
-      data.data = shmat(shm_id.id, nullptr, 0);
-
-      if ((uintptr_t) data.data == -1) {
-        BOOST_LOG(error) << "shmat failed"sv;
-
-        return -1;
-      }
-
+      // 共享内存段按 img 动态分配（见 alloc_img）
       return 0;
     }
 
