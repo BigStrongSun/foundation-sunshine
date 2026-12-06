@@ -27,6 +27,10 @@
 #include <pwd.h>
 #include <unistd.h>
 
+#ifdef SUNSHINE_BUILD_X11
+  #include <X11/Xlib.h>
+#endif
+
 // local includes
 #include "graphics.h"
 #include "misc.h"
@@ -1036,6 +1040,29 @@ namespace platf {
     return nullptr;
   }
 
+#ifdef SUNSHINE_BUILD_X11
+  /**
+   * @brief Replace libX11's default handling of a vanished X server.
+   * @details The default handler calls exit() on whichever worker thread
+   *          noticed the dead connection. That runs static destructors --
+   *          Boost.Log's core among them -- while the other threads are still
+   *          logging, and their next record throws while setting up
+   *          thread-specific storage, so std::terminate turns an ordinary
+   *          "the display went away" into a core dump. Exiting straight away
+   *          keeps teardown single-threaded, which is the same reason
+   *          restart_on_exit() refuses to unwind. The non-zero status is
+   *          deliberate: the service unit is Restart=on-failure, so reporting
+   *          success here would leave Sunshine down until the next manual
+   *          start.
+   */
+  static int
+  x_io_error_handler(Display *) {
+    std::fputs("X connection lost; terminating so the service manager restarts us cleanly\n", stderr);
+    std::fflush(stderr);
+    _exit(1);
+  }
+#endif
+
   std::unique_ptr<deinit_t>
   init() {
     // enable low latency mode for AMD
@@ -1058,6 +1085,12 @@ namespace platf {
       }
 
       window_system = window_system_e::X11;
+    }
+#endif
+
+#ifdef SUNSHINE_BUILD_X11
+    if (window_system == window_system_e::X11) {
+      XSetIOErrorHandler(x_io_error_handler);
     }
 #endif
 
