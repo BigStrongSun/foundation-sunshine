@@ -56,11 +56,19 @@ namespace cuda {
   inline static int
   check(CUresult result, const std::string_view &sv) {
     if (result != CUDA_SUCCESS) {
-      const char *name;
-      const char *description;
+      // Both out-params must start as null: while the driver is unloading
+      // (cudaErrorCudartUnloading) cuGetErrorName()/cuGetErrorString() can fail
+      // without writing them at all, and handing an uninitialized pointer to
+      // Boost.Log makes it strlen() garbage and segfault the whole teardown.
+      const char *name = nullptr;
+      const char *description = nullptr;
 
-      cdf->cuGetErrorName(result, &name);
-      cdf->cuGetErrorString(result, &description);
+      if (cdf->cuGetErrorName(result, &name) != CUDA_SUCCESS || name == nullptr) {
+        name = "unknown";
+      }
+      if (cdf->cuGetErrorString(result, &description) != CUDA_SUCCESS || description == nullptr) {
+        description = "unknown";
+      }
 
       BOOST_LOG(error) << sv << name << ':' << description;
       return -1;

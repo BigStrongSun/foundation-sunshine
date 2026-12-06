@@ -4,6 +4,7 @@
  */
 #include "confighttp.h"
 #include "ai/http_stream.h"
+#include "assets.h"
 #include "config.h"
 #include "confighttp/local_auth_token.h"
 #include "confighttp/routes.h"
@@ -27,12 +28,17 @@ namespace confighttp {
   start() {
     auto shutdown_event = mail::man->event<bool>(mail::shutdown);
 
+    // WEB_DIR expands to SUNSHINE_ASSETS_DIR, a build-time constant, so on any
+    // host other than the builder's this check looked at a directory that need
+    // not exist at all. Resolve it like every other asset instead.
+    const auto web_dir = sunshine::assets("/web/");
+
     // An update that was stopped between moving the Web UI folder aside and finishing leaves the
     // old folder beside the live one; use it when the live one is not complete.
-    if (confighttp::web_install::recover_previous(file_handler::path_from_utf8(WEB_DIR))) {
+    if (confighttp::web_install::recover_previous(file_handler::path_from_utf8(web_dir))) {
       BOOST_LOG(warning) << "The Web UI folder was missing; the one an interrupted update left aside was put back"sv;
     }
-    else if (!confighttp::web_install::is_complete(file_handler::path_from_utf8(WEB_DIR))) {
+    else if (!confighttp::web_install::is_complete(file_handler::path_from_utf8(web_dir))) {
       BOOST_LOG(error) << "The Web UI folder is missing or incomplete: this installation needs a repair (run the installer again)"sv;
     }
 
