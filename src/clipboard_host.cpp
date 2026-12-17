@@ -29,9 +29,14 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <cstdlib>
 #include <deque>
+#include <filesystem>
+#include <fstream>
 #include <memory>
+#include <iterator>
 #include <mutex>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <utility>
@@ -84,6 +89,7 @@ namespace clipboard_host {
 
     void on_desktop_image(payload_t png);
     void on_desktop_text(std::string text);
+    void on_desktop_uri(std::string uris);
 #if defined(SUNSHINE_BUILD_WAYLAND) || defined(SUNSHINE_BUILD_X11_CLIPBOARD)
     struct native_watcher_t {
 #ifdef SUNSHINE_BUILD_WAYLAND
@@ -95,7 +101,7 @@ namespace clipboard_host {
       bool start() {
 #ifdef SUNSHINE_BUILD_X11_CLIPBOARD
         x11 = std::make_unique<platf::clipboard_x11::watcher_t>();
-        if (x11->start(&on_desktop_image, &on_desktop_text)) return true;
+        if (x11->start(&on_desktop_image, &on_desktop_text, &on_desktop_uri)) return true;
         x11.reset();
 #endif
 #ifdef SUNSHINE_BUILD_WAYLAND
@@ -134,6 +140,12 @@ namespace clipboard_host {
 #endif
         return false;
       }
+      bool set_uri(std::string uri) {
+#ifdef SUNSHINE_BUILD_X11_CLIPBOARD
+        if (x11) return x11->set_uri(std::move(uri));
+#endif
+        return false;
+      }
       void stop() {
 #ifdef SUNSHINE_BUILD_X11_CLIPBOARD
         if (x11) x11->stop();
@@ -160,6 +172,10 @@ namespace clipboard_host {
     std::mutex text_mu;
     /// Text we last saw or published, so an unchanged selection is not re-posted.
     std::optional<std::string> last_text;
+    std::mutex uri_mu;
+    /// File (path|size) we last saw or published, so an unchanged file copy is
+    /// not re-posted and our own inbound write does not bounce back.
+    std::optional<std::string> last_uri;
     std::mutex image_mu;
     /// Fingerprint of the picture we last saw or published, so a session that
     /// starts mid-stream does not replay whatever was already on the clipboard.
@@ -412,6 +428,93 @@ namespace clipboard_host {
     }
 
     /**
+     * @brief Desktop -> clients, a file over the compositor's clipboard.
+     * @details The X11 helper emits newline-separated file:// URIs for a file
+     *          copy. The first regular file within the blob cap travels as an
+     *          out-of-band REF frame carrying its name; the client lands it in
+     *          its inbox. Mirrors the text path's gates (sync on, session
+     *          present, unchanged-is-not-a-change).
+     */
+    void
+    on_desktop_uri(std::string uris) {
+      std::string first;
+      {
+        std::istringstream in {std::move(uris)};
+        std::string line;
+        while (std::getline(in, line)) {
+          if (!line.empty() && line.back() == '\r') line.pop_back();
+          if (line.rfind("file://", 0) == 0) { first = line; break; }
+        }
+      }
+      if (first.empty()) {
+        return;
+      }
+
+      std::string path = first.substr(7);
+      {
+        std::string decoded;
+        for (std::size_t i = 0; i < path.size(); ++i) {
+          if (path[i] == '%' && i + 2 < path.size()) {
+            const auto hex = path.substr(i + 1, 2);
+            char *end = nullptr;
+            const long v = std::strtol(hex.c_str(), &end, 16);
+            if (end != nullptr && *end == '\0') { decoded += static_cast<char>(v); i += 2; continue; }
+          }
+          decoded += path[i];
+        }
+        path = std::move(decoded);
+      }
+
+      std::error_code ec;
+      if (!std::filesystem::is_regular_file(path, ec)) {
+        BOOST_LOG(debug) << "Host clipboard file '"sv << path << "' is not a regular file; skipped"sv;
+        return;
+      }
+      const auto fsize = std::filesystem::file_size(path, ec);
+      if (ec || fsize == 0 || fsize > clipboard_blob_store::kMaxBlobBytes) {
+        BOOST_LOG(info) << "Host clipboard file '"sv << path << "' size out of range; skipped"sv;
+        return;
+      }
+
+      const std::string fingerprint = path + '|' + std::to_string(fsize);
+      {
+        std::lock_guard<std::mutex> lk { uri_mu };
+        if (last_uri && *last_uri == fingerprint) {
+          return;
+        }
+        last_uri = fingerprint;
+      }
+
+      if (!config::input.clipboard_sync) {
+        return;
+      }
+      if (clipboard_bridge::bridge_t::instance().session_count() == 0) {
+        return;
+      }
+
+      std::ifstream f {path, std::ios::binary};
+      if (!f) {
+        BOOST_LOG(warning) << "Host clipboard file '"sv << path << "' could not be opened"sv;
+        return;
+      }
+      payload_t bytes((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+      f.close();
+
+      auto stored = clipboard_blob_store::put(std::move(bytes), "application/octet-stream");
+      if (!stored.ok) {
+        BOOST_LOG(warning) << "Host clipboard file could not be stored: "sv << stored.err;
+        return;
+      }
+
+      const auto name = std::filesystem::path(path).filename().string();
+      BOOST_LOG(debug) << "Posting host clipboard file '"sv << name << "' ("sv << fsize << " bytes) to clients"sv;
+      clipboard_bridge::bridge_t::instance().enqueue_outbound(
+        clipboard_bridge::kBroadcast,
+        clipboard_wire::encode_ref(stored.id, "application/octet-stream", fsize, name));
+    }
+
+
+    /**
      * @brief Clients -> desktop, image half.
      * @details Recorded in the echo ring before the compositor sees it, so the
      *          selection event our own write produces is not posted back.
@@ -496,6 +599,53 @@ namespace clipboard_host {
       queue_klipper_write(text);
     }
 
+
+    /**
+     * @brief Clients -> desktop, a file.
+     * @details The bytes already live in the local blob store (the client
+     *          uploaded them with a named REF). Land the file in
+     *          ~/MoonlightExchange so it is visible on both machines, then
+     *          offer it on the desktop clipboard as a file:// URI. The X11
+     *          helper degrades gracefully when the GTK bindings cannot own a
+     *          uri-list; the file still lands either way.
+     */
+    void
+    apply_inbound_file(const std::string &name, const payload_t &bytes) {
+      const auto base = std::filesystem::path(name).filename().string();
+      if (base.empty() || base == "." || base == "..") {
+        BOOST_LOG(warning) << "Inbound clipboard file has an unusable name; ignored"sv;
+        return;
+      }
+
+      const char *home = std::getenv("HOME");
+      const std::filesystem::path dir = std::filesystem::path(home ? home : ".") / "MoonlightExchange";
+      std::error_code ec;
+      std::filesystem::create_directories(dir, ec);
+      const auto target = dir / base;
+
+      std::ofstream out {target, std::ios::binary | std::ios::trunc};
+      if (!out) {
+        BOOST_LOG(warning) << "Inbound clipboard file could not be written to '"sv << target.string() << "'"sv;
+        return;
+      }
+      out.write(reinterpret_cast<const char *>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+      out.close();
+
+#if defined(SUNSHINE_BUILD_WAYLAND) || defined(SUNSHINE_BUILD_X11_CLIPBOARD)
+      {
+        std::lock_guard<std::mutex> lk { uri_mu };
+        last_uri = target.string() + '|' + std::to_string(bytes.size());
+      }
+#endif
+#ifdef SUNSHINE_BUILD_X11_CLIPBOARD
+      const auto watcher = watcher_snapshot();
+      if (watcher) {
+        watcher->set_uri("file://" + target.string());
+      }
+#endif
+      BOOST_LOG(info) << "Inbound clipboard file landed at '"sv << target.string() << "'"sv;
+    }
+
     /**
      * @brief Resolve a kKindRef frame against the local blob store.
      * @details Text lands in klipper, PNG in the compositor's clipboard; file
@@ -515,6 +665,17 @@ namespace clipboard_host {
           header->length });
       if (!descriptor) {
         BOOST_LOG(warning) << "Inbound clipboard REF: unusable descriptor"sv;
+        return;
+      }
+
+      if (!descriptor->name.empty()) {
+        const auto file_blob = clipboard_blob_store::get(descriptor->id);
+        if (!file_blob.found) {
+          BOOST_LOG(warning) << "Inbound clipboard REF: blob "sv << descriptor->id
+                             << " is missing or expired; ignoring file '"sv << descriptor->name << "'"sv;
+          return;
+        }
+        apply_inbound_file(descriptor->name, file_blob.bytes);
         return;
       }
 

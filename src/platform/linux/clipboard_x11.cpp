@@ -32,6 +32,7 @@ namespace platf::clipboard_x11 {
     pid_t pid = -1;
     sink_fn image;
     text_sink_fn text;
+    uri_sink_fn uri;
 
     bool queue(std::uint8_t kind, png_t bytes) {
       if (!ready || bytes.empty() || bytes.size() > clipboard_blob_store::kMaxBlobBytes) return false;
@@ -84,7 +85,9 @@ namespace platf::clipboard_x11 {
             // 'U' = text/uri-list（文件型剪贴板）。helper 已经会发它，而这里在
             // 真正的文件落地逻辑接上之前必须先容忍：否则未知 kind 会走 else 分支
             // 把整个 watcher 循环打断，等于"部署了 helper 就弄坏了剪贴板"。
-            else if (kind == 'U') { /* 尚未接线：忽略本帧，保持循环存活 */ }
+            else if (kind == 'U') {
+              if (uri) uri(std::string(bytes.begin(), bytes.end()));
+            }
             else { invalid = true; break; }
           }
           if (invalid) break;
@@ -102,7 +105,7 @@ namespace platf::clipboard_x11 {
   watcher_t::~watcher_t() { stop(); }
   bool watcher_t::alive() const { return impl->ready; }
 
-  bool watcher_t::start(sink_fn image, text_sink_fn text) {
+  bool watcher_t::start(sink_fn image, text_sink_fn text, uri_sink_fn uri) {
     if (!std::getenv("DISPLAY") || std::getenv("WAYLAND_DISPLAY")) return false;
     int pair[2];
     if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, pair)) return false;
@@ -119,7 +122,7 @@ namespace platf::clipboard_x11 {
     posix_spawn_file_actions_destroy(&actions);
     close(pair[1]);
     if (rc) { close(pair[0]); impl->pid = -1; return false; }
-    impl->fd = pair[0]; impl->image = std::move(image); impl->text = std::move(text);
+    impl->fd = pair[0]; impl->image = std::move(image); impl->text = std::move(text); impl->uri = std::move(uri);
     impl->running = true;
     impl->worker = std::thread([this] { impl->loop(); });
     std::unique_lock lock(impl->mu);
@@ -146,4 +149,5 @@ namespace platf::clipboard_x11 {
   }
   bool watcher_t::set_image(png_t bytes) {return impl->queue('P', std::move(bytes));}
   bool watcher_t::set_text(std::string text) {return impl->queue('T', png_t(text.begin(), text.end()));}
+  bool watcher_t::set_uri(std::string uri) {return impl->queue('U', png_t(uri.begin(), uri.end()));}
 }
